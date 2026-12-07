@@ -170,7 +170,7 @@ class GestureEngine(private val settings: Settings) {
         if (flicked) return EngineState(true, cx, cy, pose, "flick", 0f, false)
 
         // ---- Basili tutma hareketleri (duraklat her zaman calisir) ----
-        val holdable = pose == Pose.THUMBS_UP || (!paused && pose in setOf(Pose.OPEN, Pose.THREE, Pose.PINKY, Pose.ROCK, Pose.THUMB_SIDE))
+        val holdable = pose == Pose.THUMBS_UP || (!paused && pose in setOf(Pose.OPEN, Pose.PEACE, Pose.THREE, Pose.PINKY, Pose.ROCK, Pose.THUMB_SIDE))
         var progress = 0f
         if (holdable && pinchStart < 0) {
             val ax = h[Lm.MIDDLE_MCP][0]; val ay = h[Lm.MIDDLE_MCP][1]
@@ -184,7 +184,7 @@ class GestureEngine(private val settings: Settings) {
                 lastGlobal = t; holdStart = t + 100_000 // bir kez tetikle
                 when (pose) {
                     Pose.THUMBS_UP -> { paused = !paused; out += Act.PauseToggled; resetHand() }
-                    Pose.OPEN -> out += Act.Global(BACK)
+                    Pose.OPEN, Pose.PEACE -> out += Act.Global(BACK)
                     Pose.THREE -> out += Act.Global(HOME)
                     Pose.PINKY -> out += Act.Global(RECENTS)
                     Pose.ROCK -> out += Act.Global(NOTIFICATIONS)
@@ -238,6 +238,7 @@ class GestureEngine(private val settings: Settings) {
                 if (abs(dy) >= abs(dx)) out += Act.Swipe(0.5f, 0.5f, 0f, if (dy > 0) 0.35f else -0.35f)
                 else out += Act.Swipe(0.5f, 0.5f, if (dx > 0) 0.5f else -0.5f, 0f)
                 scrollRefX = mx; scrollRefY = my
+                holdPose = Pose.NONE; progress = 0f // kaydirirken geri tetiklenmesin
             }
             return EngineState(true, cx, cy, pose, "scroll", progress, false)
         }
