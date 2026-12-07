@@ -83,7 +83,7 @@ class CameraService : LifecycleService() {
         val stop = PendingIntent.getService(this, 1, Intent(this, CameraService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_hand)
-            .setContentTitle("AirTouch aktif")
+            .setContentTitle("Alper AirTouch aktif")
             .setContentText("El hareketleri izleniyor. Basparmak yukari 1 sn: duraklat")
             .setOngoing(true)
             .setContentIntent(open)

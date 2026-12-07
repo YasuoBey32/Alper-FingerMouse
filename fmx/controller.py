@@ -2,31 +2,42 @@
 from __future__ import annotations
 
 import time
-from math import exp
+from math import hypot, pi
 
 from .gesture_math import (
     INDEX_PIP, INDEX_TIP, MIDDLE_PIP, MIDDLE_TIP, PINKY_PIP, PINKY_TIP, RING_PIP, RING_TIP,
     THUMB_TIP, Hysteresis, extended, map_to_screen, normalized_pinch, palm_width, xy,
 )
 
-CLICK_MAX_HOLD = 0.30      # bu sureden kisa pinch = tik, uzun = surukle
+CLICK_MAX_HOLD = 0.35      # bu sureden kisa pinch = ac (cift tik), uzun = surukle
+DRAG_MOVE_PX = 28          # pinch sirasinda bu kadar kayarsa hemen surukle
 THUMBS_HOLD = 1.0          # bas parmak yukari bu kadar tutulursa duraklat/devam
-SCROLL_RATE = 260.0       # V joystick: merkezden uzaklik basina saniyede adim
+SCROLL_RATE = 260.0        # V joystick: merkezden uzaklik basina saniyede adim
 SCROLL_DEAD = 0.035
+PINCH_ON, PINCH_OFF = 0.36, 0.52
+
+
+def hand_scale(lm) -> float:
+    """El yana donse bile sabit kalan olcek (avuc genisligi yanda kuculur, el boyu kuculmez)."""
+    return max(palm_width(lm), 0.8 * hypot(lm[0][0] - lm[9][0], lm[0][1] - lm[9][1]), 0.04)
+
+
+def pinch_ratio(lm, tip) -> float:
+    return hypot(lm[THUMB_TIP][0] - lm[tip][0], lm[THUMB_TIP][1] - lm[tip][1]) / hand_scale(lm)
 
 
 def classify(lm) -> str:
-    """Goruntuleme icin isim: POINT, PEACE, OPEN, FIST, PINCH, THUMBS_UP."""
+    """Goruntuleme icin isim: POINT, PEACE, OPEN, FIST, PINCH, PINCH_R, THUMBS_UP."""
     idx = extended(lm, INDEX_TIP, INDEX_PIP)
     mid = extended(lm, MIDDLE_TIP, MIDDLE_PIP)
     ring = extended(lm, RING_TIP, RING_PIP)
     pinky = extended(lm, PINKY_TIP, PINKY_PIP)
-    if normalized_pinch(lm, INDEX_TIP) < 0.32:
+    pi, pm = pinch_ratio(lm, INDEX_TIP), pinch_ratio(lm, MIDDLE_TIP)
+    if pi < PINCH_ON and pi <= pm:
         return "PINCH"
-    if normalized_pinch(lm, MIDDLE_TIP) < 0.32 and idx:
+    if pm < PINCH_ON * 0.9 and idx:
         return "PINCH_R"
     if not any((idx, mid, ring, pinky)):
-        # yumruk mu bas parmak yukari mi?
         _, ty = xy(lm[THUMB_TIP])
         _, my = xy(lm[5])  # INDEX_MCP
         if my - ty > 0.6 * palm_width(lm):
@@ -41,20 +52,52 @@ def classify(lm) -> str:
     return "OTHER"
 
 
+class OneEuro:
+    """Yavasta titremez, hizlida gecikmez."""
+
+    def __init__(self, min_cutoff=1.0, beta=6.0, d_cutoff=1.0):
+        self.min_cutoff, self.beta, self.d_cutoff = min_cutoff, beta, d_cutoff
+        self.x = None
+        self.dx = 0.0
+
+    @staticmethod
+    def _a(cutoff, dt):
+        tau = 1.0 / (2 * pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+
+    def reset(self):
+        self.x = None
+
+    def __call__(self, v, dt):
+        if self.x is None:
+            self.x, self.dx = v, 0.0
+            return v
+        d = (v - self.x) / dt
+        self.dx += self._a(self.d_cutoff, dt) * (d - self.dx)
+        self.x += self._a(self.min_cutoff + self.beta * abs(self.dx), dt) * (v - self.x)
+        return self.x
+
+
 class GestureController:
-    def __init__(self, mouse, smoothing=0.35, margin=0.15):
+    def __init__(self, mouse, smoothing=0.35, margin=0.2, open_with_double=True):
         self.mouse = mouse
         self.smoothing = smoothing
         self.margin = margin
-        self.left = Hysteresis(0.30, 0.45)
-        self.right = Hysteresis(0.30, 0.45)
+        self.open_with_double = open_with_double
+        self.left = Hysteresis(PINCH_ON, PINCH_OFF)
+        self.right = Hysteresis(PINCH_ON * 0.9, PINCH_OFF)
+        # smoothing 0..1: buyudukce daha sakin imlec
+        mc = 0.4 + (1.0 - max(0.0, min(1.0, smoothing))) * 1.6
+        self.fx, self.fy = OneEuro(mc, 8.0), OneEuro(mc, 8.0)
         self.cursor = None
         self.pinch_started = None
+        self.pinch_pos = None
         self.dragging = False
         self.right_fired = False
         self.scroll_ref = None
         self.scroll_acc = 0.0
         self.peace_lost = None
+        self.peace_frames = 0
         self.thumbs_since = None
         self.paused = False
         self.last_t = time.perf_counter()
@@ -67,24 +110,24 @@ class GestureController:
             self.mouse.up("left")
         self.dragging = False
         self.pinch_started = None
+        self.pinch_pos = None
         self.left.reset()
         self.right.reset()
         self.scroll_ref = None
         self.cursor = None
+        self.fx.reset()
+        self.fy.reset()
 
-    def _move_to(self, x, y, dt):
-        tx, ty = map_to_screen(x, y, self.mouse.width, self.mouse.height, self.margin)
-        if self.cursor is None:
+    def _track(self, lm, dt):
+        """Imlec hedefi: isaret parmagi kok eklemi (pinch'te kaymaz)."""
+        x, y = xy(lm[5])
+        x, y = self.fx(x, dt), self.fy(y, dt)
+        return map_to_screen(x, y, self.mouse.width, self.mouse.height, self.margin)
+
+    def _move(self, tx, ty):
+        if self.cursor is None or hypot(tx - self.cursor[0], ty - self.cursor[1]) >= 1.5:
             self.cursor = (tx, ty)
-        else:
-            # hiza duyarli yumusatma: yavas harekette sabit, hizlida cevik
-            cx, cy = self.cursor
-            dist = ((tx - cx) ** 2 + (ty - cy) ** 2) ** 0.5
-            if dist < 4:
-                return
-            alpha = 1 - exp(-dt / max(0.01, self.smoothing * 0.1)) if dist > 60 else 0.25 + min(0.5, dist / 200)
-            self.cursor = (cx + (tx - cx) * alpha, cy + (ty - cy) * alpha)
-        self.mouse.move(*self.cursor)
+            self.mouse.move(tx, ty)
 
     # -- ana dongu ---------------------------------------------------
     def update(self, lm, now=None):
@@ -100,12 +143,11 @@ class GestureController:
 
         self.label = classify(lm)
 
-        # Bas parmak yukari: duraklat/devam
         if self.label == "THUMBS_UP":
             self.thumbs_since = self.thumbs_since or now
             if now - self.thumbs_since >= THUMBS_HOLD:
                 self.paused = not self.paused
-                self.thumbs_since = now + 10  # tekrar tetiklemeyi engelle
+                self.thumbs_since = now + 10
                 self.release()
         else:
             self.thumbs_since = None
@@ -114,45 +156,50 @@ class GestureController:
             self.mode = "paused"
             return self.mode
 
-        anchor = lm[INDEX_TIP if self.label != "PINCH" else 5]  # pinch'te MCP daha sabit
-        ax, ay = xy(anchor)
+        tx, ty = self._track(lm, dt)
+        left_on = self.left.update(pinch_ratio(lm, INDEX_TIP))
+        right_on = self.right.update(pinch_ratio(lm, MIDDLE_TIP)) and not left_on \
+            and pinch_ratio(lm, MIDDLE_TIP) < pinch_ratio(lm, INDEX_TIP)
 
-        left_on = self.left.update(normalized_pinch(lm, INDEX_TIP))
-        right_on = self.right.update(normalized_pinch(lm, MIDDLE_TIP)) and not left_on
-
-        # Sag tik
-        if right_on and not self.right_fired:
+        if right_on and not self.right_fired and self.pinch_started is None:
             self.mouse.click("right")
             self.right_fired = True
         elif not right_on:
             self.right_fired = False
 
-        # Sol tik / surukle
+        # Bas+isaret: kisa = ac (cift tik), tut / kaydir = surukle
         if left_on:
             if self.pinch_started is None:
                 self.pinch_started = now
-            elif not self.dragging and now - self.pinch_started > CLICK_MAX_HOLD:
+                self.pinch_pos = self.cursor or (tx, ty)
+            moved = hypot(tx - self.pinch_pos[0], ty - self.pinch_pos[1])
+            if not self.dragging and (now - self.pinch_started > CLICK_MAX_HOLD or moved > DRAG_MOVE_PX):
+                self.mouse.move(*self.pinch_pos)
                 self.mouse.down("left")
                 self.dragging = True
             if self.dragging:
-                self._move_to(ax, ay, dt)
+                self._move(tx, ty)
                 self.mode = "drag"
             else:
-                self.mode = "pinch"
+                self.mode = "pinch"  # imlec donuk: tik kaymasin
             return self.mode
         if self.pinch_started is not None:
             if self.dragging:
                 self.mouse.up("left")
             else:
-                self.mouse.click("left")
+                self.mouse.move(*self.pinch_pos)
+                self.mouse.click("left", 2 if self.open_with_double else 1)
             self.dragging = False
             self.pinch_started = None
             self.mode = "click"
             return self.mode
 
         if self.label == "PEACE":
-            # Joystick: V'ye girilen nokta merkez. El asagi = asagi kaydir, yukari = yukari; tuttukca devam.
-            y = xy(lm[9])[1]  # MIDDLE_MCP: parmak titremesinden etkilenmez
+            self.peace_frames += 1
+        else:
+            self.peace_frames = 0
+        if self.label == "PEACE" and (self.peace_frames >= 2 or self.scroll_ref is not None):
+            y = xy(lm[9])[1]
             self.peace_lost = None
             if self.scroll_ref is None:
                 self.scroll_ref = y
@@ -166,7 +213,6 @@ class GestureController:
                     self.scroll_acc -= steps
             self.mode = "scroll"
             return self.mode
-        # Bulanik tek karede V kaybolursa merkezi hemen silme
         if self.scroll_ref is not None:
             self.peace_lost = self.peace_lost or now
             if now - self.peace_lost > 0.3:
@@ -174,8 +220,8 @@ class GestureController:
                 self.scroll_acc = 0.0
                 self.peace_lost = None
 
-        if self.label == "POINT":
-            self._move_to(ax, ay, dt)
+        if self.label in ("POINT", "OTHER", "OPEN"):
+            self._move(tx, ty)
             self.mode = "move"
             return self.mode
 

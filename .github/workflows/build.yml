@@ -56,10 +56,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: python -m pip install -r requirements.txt pyinstaller
-      - run: pyinstaller --noconfirm --onedir --name FingerMouseX --collect-all mediapipe --collect-all cv2 fingermouse_x.py
-      - run: Compress-Archive -Path dist/FingerMouseX -DestinationPath FingerMouseX-windows.zip
+      - run: pyinstaller --noconfirm --onedir --name AlperFingerMouseX --collect-all mediapipe --collect-all cv2 fingermouse_x.py
+      - run: Compress-Archive -Path dist/AlperFingerMouseX -DestinationPath AlperFingerMouseX-windows.zip
       - uses: actions/upload-artifact@v4
-        with: { name: FingerMouseX-windows, path: FingerMouseX-windows.zip }
+        with: { name: FingerMouseX-windows, path: AlperFingerMouseX-windows.zip }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -71,4 +71,4 @@ jobs:
         with:
           files: |
             AirTouch-android/AirTouch.apk
-            FingerMouseX-windows/FingerMouseX-windows.zip
+            FingerMouseX-windows/AlperFingerMouseX-windows.zip

@@ -22,14 +22,14 @@ BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__
 MODEL = BASE / "hand_landmarker.task"
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
              "hand_landmarker/float16/1/hand_landmarker.task")
-WINDOW = "FingerMouse X  |  ESC cikis  SPACE duraklat  M fare  H yardim"
+WINDOW = "Alper FingerMouse X  |  ESC cikis  SPACE duraklat  M fare  H yardim"
 CONNECTIONS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10),
                (10, 11), (11, 12), (9, 13), (13, 14), (14, 15), (15, 16), (13, 17), (17, 18),
                (18, 19), (19, 20), (0, 17)]
 HELP = [
     "Isaret parmagi: imleci oynat",
-    "Bas+isaret kisa birlestir: sol tik (iki kez = cift tik)",
-    "Bas+isaret birlestir & tut: surukle",
+    "Bas+isaret kisa kapat-ac: AC (cift tik)",
+    "Bas+isaret birlestir, tut/kaydir: surukle",
     "Bas+orta birlestir: sag tik",
     "V yap, eli asagi/yukari indir: kaydir (tuttukca devam)",
     "Bas parmak yukari 1 sn: duraklat/devam",
@@ -129,10 +129,11 @@ class NullMouse:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="FingerMouse X")
+    ap = argparse.ArgumentParser(description="Alper FingerMouse X")
     ap.add_argument("--camera", type=int, default=0)
     ap.add_argument("--backend", choices=["pynput", "ydotool", "dry"], default=None)
     ap.add_argument("--smoothing", type=float, default=0.35)
+    ap.add_argument("--single-click", action="store_true", help="kisa pinch tek tik olsun (varsayilan: cift tik = ac)")
     ap.add_argument("--no-window", action="store_true", help="kamera penceresi gosterme")
     args = ap.parse_args(argv)
 
@@ -149,7 +150,7 @@ def main(argv=None):
 
     cam = LatestFrame(open_camera(args.camera))
     mouse_on = True
-    ctl = GestureController(real_mouse, smoothing=args.smoothing)
+    ctl = GestureController(real_mouse, smoothing=args.smoothing, open_with_double=not args.single_click)
     show_help = True
     seq, fps, t_prev, t0 = 0, 0.0, time.perf_counter(), time.perf_counter()
     try:

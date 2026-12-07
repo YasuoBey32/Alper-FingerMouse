@@ -21,7 +21,9 @@ enum class Pose { NONE, POINT, PEACE, THREE, OPEN, FIST, THUMBS_UP, THUMB_SIDE, 
 object HandMath {
     fun d(h: Hand, a: Int, b: Int) = hypot(h[a][0] - h[b][0], h[a][1] - h[b][1])
     fun palm(h: Hand) = max(0.03f, d(h, Lm.INDEX_MCP, Lm.PINKY_MCP))
-    fun pinch(h: Hand, tip: Int) = d(h, Lm.THUMB_TIP, tip) / palm(h)
+    /** El yana donunce avuc genisligi kuculur; el boyu kuculmez. Pinch bununla olculur. */
+    fun scale(h: Hand) = max(palm(h), 0.8f * d(h, Lm.WRIST, Lm.MIDDLE_MCP))
+    fun pinch(h: Hand, tip: Int) = d(h, Lm.THUMB_TIP, tip) / scale(h)
     fun up(h: Hand, tip: Int, pip: Int) = d(h, Lm.WRIST, tip) > d(h, Lm.WRIST, pip) * 1.12f
 
     fun pose(h: Hand): Pose {
@@ -127,8 +129,8 @@ class GestureEngine(private val settings: Settings) {
     private var scrolledThisV = false
     private var lastScroll = 0L
     private var peaceLost = -1L
-    private val left = Hysteresis(0.28f, 0.42f)
-    private val right = Hysteresis(0.28f, 0.42f)
+    private val left = Hysteresis(0.34f, 0.50f)
+    private val right = Hysteresis(0.30f, 0.46f)
     private var cx = 0.5f; private var cy = 0.5f
     private var pinchStart = -1L
     private val stroke = ArrayList<TPoint>()

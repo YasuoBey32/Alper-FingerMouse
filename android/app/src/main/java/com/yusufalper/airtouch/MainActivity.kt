@@ -93,7 +93,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.rgb(11, 15, 20))
         }
         root.addView(TextView(this).apply {
-            text = "AirTouch"; textSize = 30f; setTextColor(accent); typeface = Typeface.DEFAULT_BOLD
+            text = "Alper AirTouch"; textSize = 30f; setTextColor(accent); typeface = Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
             text = "Telefonunu dokunmadan, el hareketleriyle kontrol et."
