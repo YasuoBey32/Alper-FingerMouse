@@ -11,7 +11,8 @@ from .gesture_math import (
 
 CLICK_MAX_HOLD = 0.30      # bu sureden kisa pinch = tik, uzun = surukle
 THUMBS_HOLD = 1.0          # bas parmak yukari bu kadar tutulursa duraklat/devam
-SCROLL_GAIN = 40.0
+SCROLL_RATE = 260.0       # V joystick: merkezden uzaklik basina saniyede adim
+SCROLL_DEAD = 0.035
 
 
 def classify(lm) -> str:
@@ -53,6 +54,7 @@ class GestureController:
         self.right_fired = False
         self.scroll_ref = None
         self.scroll_acc = 0.0
+        self.peace_lost = None
         self.thumbs_since = None
         self.paused = False
         self.last_t = time.perf_counter()
@@ -78,7 +80,7 @@ class GestureController:
             # hiza duyarli yumusatma: yavas harekette sabit, hizlida cevik
             cx, cy = self.cursor
             dist = ((tx - cx) ** 2 + (ty - cy) ** 2) ** 0.5
-            if dist < 2.5:
+            if dist < 4:
                 return
             alpha = 1 - exp(-dt / max(0.01, self.smoothing * 0.1)) if dist > 60 else 0.25 + min(0.5, dist / 200)
             self.cursor = (cx + (tx - cx) * alpha, cy + (ty - cy) * alpha)
@@ -149,20 +151,28 @@ class GestureController:
             return self.mode
 
         if self.label == "PEACE":
-            y = xy(lm[MIDDLE_TIP])[1]
+            # Joystick: V'ye girilen nokta merkez. El asagi = asagi kaydir, yukari = yukari; tuttukca devam.
+            y = xy(lm[9])[1]  # MIDDLE_MCP: parmak titremesinden etkilenmez
+            self.peace_lost = None
             if self.scroll_ref is None:
                 self.scroll_ref = y
-            delta = (self.scroll_ref - y) * SCROLL_GAIN
-            self.scroll_acc += delta
-            self.scroll_ref = y
-            steps = int(self.scroll_acc)
-            if steps:
-                self.mouse.scroll(steps)
-                self.scroll_acc -= steps
+            off = self.scroll_ref - y
+            if abs(off) > SCROLL_DEAD:
+                sign = 1 if off > 0 else -1
+                self.scroll_acc += sign * (abs(off) - SCROLL_DEAD) * SCROLL_RATE * dt
+                steps = int(self.scroll_acc)
+                if steps:
+                    self.mouse.scroll(steps)
+                    self.scroll_acc -= steps
             self.mode = "scroll"
             return self.mode
-        self.scroll_ref = None
-        self.scroll_acc = 0.0
+        # Bulanik tek karede V kaybolursa merkezi hemen silme
+        if self.scroll_ref is not None:
+            self.peace_lost = self.peace_lost or now
+            if now - self.peace_lost > 0.3:
+                self.scroll_ref = None
+                self.scroll_acc = 0.0
+                self.peace_lost = None
 
         if self.label == "POINT":
             self._move_to(ax, ay, dt)

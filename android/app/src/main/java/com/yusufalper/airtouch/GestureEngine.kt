@@ -95,19 +95,38 @@ data class EngineState(
     val paused: Boolean = false,
 )
 
+/** Poz titremesini suzer: ayni poz art arda N kare gorulmeden kabul edilmez. */
+class PoseDebounce(private val need: Int = 4) {
+    private var cand = Pose.NONE; private var count = 0
+    var stable = Pose.NONE; private set
+    fun update(p: Pose): Pose {
+        if (p == cand) count++ else { cand = p; count = 1 }
+        if (count >= need) stable = cand
+        return stable
+    }
+    fun reset() { cand = Pose.NONE; count = 0; stable = Pose.NONE }
+}
+
 /** Kaynaktan bagimsiz hareket makinesi. Koordinatlar ekranin 0..1 araligi. */
 class GestureEngine(private val settings: Settings) {
     companion object {
         const val TAP_MAX_MS = 280L
-        const val HOLD_MS = 700L
+        const val HOLD_MS = 900L
+        const val WARMUP_MS = 450L   // el yeni gorundu: bu surede hicbir eylem yok
+        const val BACK_HOLD_MS = 1000L
         const val PAUSE_HOLD_MS = 1000L
         const val COOLDOWN_MS = 900L
         // AccessibilityService.GLOBAL_ACTION_* degerleri
         const val BACK = 1; const val HOME = 2; const val RECENTS = 3; const val NOTIFICATIONS = 4
     }
 
-    private val fx = OneEuro(1.2f, 8f)
-    private val fy = OneEuro(1.2f, 8f)
+    private val fx = OneEuro(0.7f, 5f)
+    private val fy = OneEuro(0.7f, 5f)
+    private val deb = PoseDebounce(5)
+    private var handSince = -1L
+    private var scrolledThisV = false
+    private var lastScroll = 0L
+    private var peaceLost = -1L
     private val left = Hysteresis(0.28f, 0.42f)
     private val right = Hysteresis(0.28f, 0.42f)
     private var cx = 0.5f; private var cy = 0.5f
@@ -124,15 +143,15 @@ class GestureEngine(private val settings: Settings) {
     private var holdAnchorX = 0f; private var holdAnchorY = 0f
 
     /** Acik avucla hizli saga/sola savurma -> o yone sayfa. Bulanik karelerde poz kayabilir, o yuzden gecmis poza bakmaz. */
-    private fun flick(h: Hand, pose: Pose, t: Long, out: MutableList<Act>): Boolean {
+    private fun flick(h: Hand, pose: Pose, raw: Pose, t: Long, out: MutableList<Act>): Boolean {
         val cx = (h[Lm.WRIST][0] + h[Lm.MIDDLE_MCP][0]) / 2f
         val cy = (h[Lm.WRIST][1] + h[Lm.MIDDLE_MCP][1]) / 2f
-        if (pose == Pose.OPEN || palmHist.isNotEmpty()) palmHist.addLast(TPoint(cx, cy, t))
+        if (pose == Pose.OPEN || (palmHist.isNotEmpty() && raw == Pose.OPEN)) palmHist.addLast(TPoint(cx, cy, t))
         while (palmHist.isNotEmpty() && t - palmHist.first().t > 380) palmHist.removeFirst()
-        if (palmHist.size < 2 || t - lastFlick < 650) return false
+        if (palmHist.size < 3 || t - lastFlick < 800) return false
         val a = palmHist.first(); val b = palmHist.last()
         val dx = b.x - a.x; val dy = b.y - a.y
-        if (abs(dx) > 0.18f * settings.flickSens && abs(dx) > 1.8f * abs(dy)) {
+        if (abs(dx) > 0.24f * settings.flickSens && abs(dx) > 2.2f * abs(dy)) {
             lastFlick = t; palmHist.clear(); holdPose = Pose.NONE
             val dir = (if (dx > 0) 1f else -1f) * (if (settings.flickInvert) -1f else 1f)
             out += Act.Swipe(0.5f, 0.5f, 0.7f * dir, 0f, 140)
@@ -147,6 +166,7 @@ class GestureEngine(private val settings: Settings) {
     private fun resetHand() {
         left.reset(); right.reset(); pinchStart = -1; stroke.clear(); palmHist.clear()
         holdPose = Pose.NONE; scrollRefX = Float.NaN; scrollRefY = Float.NaN
+        deb.reset(); scrolledThisV = false; peaceLost = -1
     }
 
     private fun map(v: Float): Float {
@@ -160,31 +180,42 @@ class GestureEngine(private val settings: Settings) {
             // El kisa sure kaybolursa (bulanik kare) hemen birakma
             if (t - lostSince > 250) {
                 if (pinchStart >= 0 && stroke.size > 1) out += Act.Stroke(stroke.toList())
-                resetHand(); fx.reset(); fy.reset()
+                resetHand(); fx.reset(); fy.reset(); handSince = -1
             }
             return EngineState(false, cx, cy, Pose.NONE, if (paused) "paused" else "idle", 0f, paused)
         }
         lostSince = -1
-        val pose = HandMath.pose(h)
-        val flicked = !paused && pinchStart < 0 && flick(h, pose, t, out)
+        if (handSince < 0) handSince = t
+        val raw = HandMath.pose(h)
+        // Kenara tasan / cok kucuk (uzak) el: yanlis algilama riski, eylem yok
+        val inFrame = h.all { it[0] in 0.02f..0.98f && it[1] in 0.02f..0.98f } && HandMath.palm(h) > 0.05f
+        if (t - handSince < WARMUP_MS || !inFrame) {
+            deb.update(Pose.NONE); holdPose = Pose.NONE
+            if (pinchStart < 0) {
+                val a0 = h[Lm.INDEX_MCP]; cx = fx.filter(map(a0[0]), t); cy = fy.filter(map(a0[1]), t)
+                return EngineState(true, cx, cy, Pose.NONE, if (paused) "paused" else "idle", 0f, paused)
+            }
+        }
+        val pose = deb.update(raw)
+        val flicked = !paused && pinchStart < 0 && flick(h, pose, raw, t, out)
         if (flicked) return EngineState(true, cx, cy, pose, "flick", 0f, false)
 
         // ---- Basili tutma hareketleri (duraklat her zaman calisir) ----
-        val holdable = pose == Pose.THUMBS_UP || (!paused && pose in setOf(Pose.OPEN, Pose.PEACE, Pose.THREE, Pose.PINKY, Pose.ROCK, Pose.THUMB_SIDE))
+        val holdable = pose == Pose.THUMBS_UP || (!paused && pose in setOf(Pose.PEACE, Pose.THREE, Pose.PINKY, Pose.ROCK, Pose.THUMB_SIDE))
         var progress = 0f
-        if (holdable && pinchStart < 0) {
+        if (holdable && pinchStart < 0 && !(pose == Pose.PEACE && scrolledThisV)) {
             val ax = h[Lm.MIDDLE_MCP][0]; val ay = h[Lm.MIDDLE_MCP][1]
             // Tutma hareketi icin el sabit olmali; hareket ederse sayac bastan
-            if (holdPose != pose || hypot(ax - holdAnchorX, ay - holdAnchorY) > 0.05f) {
+            if (holdPose != pose || hypot(ax - holdAnchorX, ay - holdAnchorY) > 0.035f) {
                 holdPose = pose; holdStart = t; holdAnchorX = ax; holdAnchorY = ay
             }
-            val need = if (pose == Pose.THUMBS_UP) PAUSE_HOLD_MS else HOLD_MS
+            val need = when (pose) { Pose.THUMBS_UP -> PAUSE_HOLD_MS; Pose.PEACE -> BACK_HOLD_MS; else -> HOLD_MS }
             progress = ((t - holdStart).toFloat() / need).coerceIn(0f, 1f)
             if (progress >= 1f && t - lastGlobal > COOLDOWN_MS) {
                 lastGlobal = t; holdStart = t + 100_000 // bir kez tetikle
                 when (pose) {
                     Pose.THUMBS_UP -> { paused = !paused; out += Act.PauseToggled; resetHand() }
-                    Pose.OPEN, Pose.PEACE -> out += Act.Global(BACK)
+                    Pose.PEACE -> out += Act.Global(BACK)
                     Pose.THREE -> out += Act.Global(HOME)
                     Pose.PINKY -> out += Act.Global(RECENTS)
                     Pose.ROCK -> out += Act.Global(NOTIFICATIONS)
@@ -206,7 +237,7 @@ class GestureEngine(private val settings: Settings) {
 
         // Pinch basinda ilk ~100ms imleci dondur (tik kaymasin)
         val freeze = pinchStart >= 0 && t - pinchStart < 100
-        if (!freeze && (pose == Pose.POINT || pinchL || pose == Pose.OTHER)) { cx = tx; cy = ty }
+        if (!freeze && (raw == Pose.POINT || pinchL || raw == Pose.OTHER)) { cx = tx; cy = ty }
 
         // Bas + orta artik bos (ekran goruntusu yan basparmaga tasindi)
         if (!pinchR) rightFired = false
@@ -228,21 +259,29 @@ class GestureEngine(private val settings: Settings) {
             return EngineState(true, cx, cy, pose, "tap", 0f, false)
         }
 
-        // ---- V isareti: kaydir (dikey ve yatay) ----
+        // ---- V isareti: joystick kaydirma. Elin V'ye girdigi nokta merkez; asagi in = sayfa asagi, yukari = yukari ----
         if (pose == Pose.PEACE) {
-            val mx = h[Lm.MIDDLE_MCP][0]; val my = h[Lm.MIDDLE_MCP][1]
-            if (scrollRefX.isNaN()) { scrollRefX = mx; scrollRefY = my }
-            val dx = mx - scrollRefX; val dy = my - scrollRefY
-            val th = 0.06f / settings.scrollSpeed
-            if (abs(dy) > th || abs(dx) > th) {
-                if (abs(dy) >= abs(dx)) out += Act.Swipe(0.5f, 0.5f, 0f, if (dy > 0) 0.35f else -0.35f)
-                else out += Act.Swipe(0.5f, 0.5f, if (dx > 0) 0.5f else -0.5f, 0f)
-                scrollRefX = mx; scrollRefY = my
-                holdPose = Pose.NONE; progress = 0f // kaydirirken geri tetiklenmesin
+            peaceLost = -1
+            val my = h[Lm.MIDDLE_MCP][1]
+            if (scrollRefY.isNaN()) { scrollRefY = my; scrolledThisV = false }
+            val off = my - scrollRefY
+            val dz = 0.045f
+            if (abs(off) > dz) {
+                val strength = ((abs(off) - dz) / 0.12f).coerceIn(0f, 1f)
+                val interval = (520 - 340 * strength * settings.scrollSpeed.coerceAtMost(1.5f)).toLong().coerceAtLeast(140)
+                if (t - lastScroll > interval) {
+                    lastScroll = t
+                    // el asagi -> icerik asagi (parmak yukari kaydirir)
+                    out += Act.Swipe(0.5f, if (off > 0) 0.62f else 0.38f, 0f, if (off > 0) -0.3f else 0.3f, 200)
+                }
+                scrolledThisV = true; holdPose = Pose.NONE; progress = 0f
             }
-            return EngineState(true, cx, cy, pose, "scroll", progress, false)
+            return EngineState(true, cx, cy, pose, "scroll", if (scrolledThisV) 0f else progress, false)
         }
-        scrollRefX = Float.NaN; scrollRefY = Float.NaN
+        if (!scrollRefY.isNaN()) {
+            if (peaceLost < 0) peaceLost = t
+            if (t - peaceLost > 300) { scrollRefX = Float.NaN; scrollRefY = Float.NaN; scrolledThisV = false; peaceLost = -1 }
+        }
 
         val mode = when (pose) { Pose.POINT -> "move"; Pose.FIST -> "idle"; else -> if (progress > 0) "hold" else "idle" }
         return EngineState(true, cx, cy, pose, mode, progress, false)

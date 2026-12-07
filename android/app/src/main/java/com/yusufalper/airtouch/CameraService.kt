@@ -9,6 +9,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.util.Range
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import android.os.Build
 import android.os.SystemClock
 import android.util.Size
@@ -91,13 +98,24 @@ class CameraService : LifecycleService() {
             .setBaseOptions(base)
             .setRunningMode(RunningMode.VIDEO)
             .setNumHands(1)
-            .setMinHandDetectionConfidence(0.6f)
-            .setMinHandPresenceConfidence(0.6f)
-            .setMinTrackingConfidence(0.5f)
+            .setMinHandDetectionConfidence(0.7f)
+            .setMinHandPresenceConfidence(0.7f)
+            .setMinTrackingConfidence(0.6f)
             .build()
         return HandLandmarker.createFromOptions(this, opts)
     }
 
+    /** On kameranin destekledigi, ust siniri 30 olan en yuksek alt sinirli FPS araligi (karanlikta FPS dusmesin). */
+    private fun frontFpsRange(): Range<Int>? = try {
+        val cm = getSystemService(CameraManager::class.java)
+        cm.cameraIdList.mapNotNull { id ->
+            val c = cm.getCameraCharacteristics(id)
+            if (c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT)
+                c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList() else null
+        }.flatten().filter { it.upper in 24..30 }.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
+    } catch (e: Exception) { null }
+
+    @OptIn(markerClass = [ExperimentalCamera2Interop::class])
     private fun setup() {
         executor.execute {
             val s = Settings(this)
@@ -119,6 +137,9 @@ class CameraService : LifecycleService() {
                     )
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .also { b -> frontFpsRange()?.let { r ->
+                        Camera2Interop.Extender(b).setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, r)
+                    } }
                     .build()
                 analysis.setAnalyzer(executor, ::analyze)
                 p.unbindAll()
@@ -141,7 +162,7 @@ class CameraService : LifecycleService() {
                 postRotate(img.imageInfo.rotationDegrees.toFloat())
                 postScale(-1f, 1f) // on kamera: ayna, sag el saga gitsin
             }
-            val frame = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            val frame = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, false)
             val t = SystemClock.uptimeMillis()
             val res = lm.detectForVideo(BitmapImageBuilder(frame).build(), t)
             val hand: Hand? = res.landmarks().firstOrNull()?.map { floatArrayOf(it.x(), it.y()) }

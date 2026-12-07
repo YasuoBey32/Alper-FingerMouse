@@ -43,7 +43,7 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
         state.mode == "scroll" && state.progress > 0.2f -> "Geri"
         state.mode == "scroll" -> "Kaydir"
         state.mode == "flick" -> "Sayfa"
-        state.pose == Pose.OPEN || state.pose == Pose.PEACE -> "Geri"
+        state.pose == Pose.PEACE -> "Geri"
         state.pose == Pose.THREE -> "Ana ekran"
         state.pose == Pose.PINKY -> "Son uygulamalar"
         state.pose == Pose.ROCK -> "Bildirimler"

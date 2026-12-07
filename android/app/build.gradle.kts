@@ -11,8 +11,8 @@ android {
         applicationId = "com.yusufalper.airtouch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
     }
 
     signingConfigs {
@@ -53,6 +53,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("com.google.mediapipe:tasks-vision:0.10.33")
+    implementation("androidx.annotation:annotation:1.9.1")
 }
 
 // El takip modelini derlemeden once assets'e indir

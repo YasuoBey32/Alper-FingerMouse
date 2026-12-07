@@ -31,7 +31,7 @@ HELP = [
     "Bas+isaret kisa birlestir: sol tik (iki kez = cift tik)",
     "Bas+isaret birlestir & tut: surukle",
     "Bas+orta birlestir: sag tik",
-    "Isaret+orta (V): yukari/asagi kaydir",
+    "V yap, eli asagi/yukari indir: kaydir (tuttukca devam)",
     "Bas parmak yukari 1 sn: duraklat/devam",
     "Yumruk / el yok: birak",
 ]
