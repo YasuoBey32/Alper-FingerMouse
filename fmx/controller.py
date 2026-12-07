@@ -15,7 +15,9 @@ THUMBS_HOLD = 1.0          # bas parmak yukari bu kadar tutulursa duraklat/devam
 SCROLL_RATE = 260.0        # V joystick: merkezden uzaklik basina saniyede adim
 SCROLL_DEAD = 0.035
 PINCH_ON, PINCH_OFF = 0.36, 0.52
-Y_TOP, Y_BOTTOM = 0.10, 0.60   # imlec icin kamerada kullanilan dikey alan
+Y_TOP, Y_BOTTOM = 0.10, 0.60   # imlec icin kamerada kullanilan dikey alan (kalibrasyonla degisir)
+RIGHT_HOLD = 0.35          # bas+orta bu kadar tutulmadan sag tik yok (yanlis sag tik olmasin)
+CAL_SECONDS = 4.0
 
 
 def hand_scale(lm) -> float:
@@ -104,6 +106,20 @@ class GestureController:
         self.last_t = time.perf_counter()
         self.label = "-"
         self.mode = "idle"
+        self.right_since = None
+        # Kamera alani (kalibrasyon): x0, x1, y0, y1
+        self.area = [margin, 1 - margin, Y_TOP, Y_BOTTOM]
+        self.cal_until = None
+        self.cal_pts = []
+
+    def start_calibration(self, now=None):
+        """C tusu: 4 sn boyunca eli ekranin koselerine gezdir; o alan tum ekran olur."""
+        self.cal_until = (time.perf_counter() if now is None else now) + CAL_SECONDS
+        self.cal_pts = []
+
+    @property
+    def calibrating(self):
+        return self.cal_until is not None
 
     # -- yardimcilar -------------------------------------------------
     def release(self):
@@ -125,9 +141,9 @@ class GestureController:
         x, y = self.fx(x, dt), self.fy(y, dt)
         # El kameranin alt kenarina inince kaybolur; bu yuzden dikey alan yukari kaydirildi:
         # kamerada y 0.10..0.60 -> ekranin tamami (gorev cubugu dahil), el kadrajdan cikmadan.
-        m = self.margin
-        fx = max(0.0, min(1.0, (x - m) / (1 - 2 * m)))
-        fy = max(0.0, min(1.0, (y - Y_TOP) / (Y_BOTTOM - Y_TOP)))
+        x0, x1, y0, y1 = self.area
+        fx = max(0.0, min(1.0, (x - x0) / (x1 - x0)))
+        fy = max(0.0, min(1.0, (y - y0) / (y1 - y0)))
         return 2 + fx * (self.mouse.width - 4), 2 + fy * (self.mouse.height - 4)
 
     def _move(self, tx, ty):
@@ -149,6 +165,21 @@ class GestureController:
 
         self.label = classify(lm)
 
+        if self.cal_until is not None:
+            self.cal_pts.append(xy(lm[5]))
+            if now >= self.cal_until:
+                self.cal_until = None
+                if len(self.cal_pts) > 20:
+                    xs = sorted(p[0] for p in self.cal_pts)
+                    ys = sorted(p[1] for p in self.cal_pts)
+                    k = max(1, len(xs) // 20)  # uc %5'i at
+                    x0, x1, y0, y1 = xs[k], xs[-k - 1], ys[k], ys[-k - 1]
+                    if x1 - x0 > 0.15 and y1 - y0 > 0.12:
+                        pad_x, pad_y = (x1 - x0) * 0.05, (y1 - y0) * 0.05
+                        self.area = [x0 + pad_x, x1 - pad_x, y0 + pad_y, y1 - pad_y]
+            self.mode = "calibrate"
+            return self.mode
+
         if self.label == "THUMBS_UP":
             self.thumbs_since = self.thumbs_since or now
             if now - self.thumbs_since >= THUMBS_HOLD:
@@ -167,11 +198,15 @@ class GestureController:
         right_on = self.right.update(pinch_ratio(lm, MIDDLE_TIP)) and not left_on \
             and pinch_ratio(lm, MIDDLE_TIP) < pinch_ratio(lm, INDEX_TIP)
 
-        if right_on and not self.right_fired and self.pinch_started is None:
-            self.mouse.click("right")
-            self.right_fired = True
-        elif not right_on:
-            self.right_fired = False
+        if right_on and self.pinch_started is None:
+            self.right_since = self.right_since or now
+            if not self.right_fired and now - self.right_since >= RIGHT_HOLD:
+                self.mouse.click("right")
+                self.right_fired = True
+            self.mode = "right"
+            return self.mode
+        self.right_since = None
+        self.right_fired = False
 
         # Bas+isaret: kisa = ac (cift tik), tut / kaydir = surukle
         if left_on:

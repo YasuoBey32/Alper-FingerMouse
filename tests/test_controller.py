@@ -66,10 +66,13 @@ class T(unittest.TestCase):
     def test_right_scroll_pause(self):
         m = Rec(); c = GestureController(m)
         c.update(hand(index=True, middle=True, pinch=12), 0.0)
+        self.assertNotIn("click-right", m.events)  # kisa dokunus sag tik degil
+        c.update(hand(index=True, middle=True, pinch=12), 0.05)
+        c.update(hand(index=True, middle=True, pinch=12), 0.45)
         self.assertIn("click-right", m.events)
-        c.update(hand(index=True, middle=True), 0.1)
-        c.update(hand(index=True, middle=True), 0.15)
-        c.update(hand(index=True, middle=True, cy=0.5), 0.3)
+        c.update(hand(index=True, middle=True), 0.5)
+        c.update(hand(index=True, middle=True), 0.55)
+        c.update(hand(index=True, middle=True, cy=0.5), 0.7)
         self.assertIn("scroll", m.events)
         c.update(hand(thumb_up=True), 1.0)
         c.update(hand(thumb_up=True), 2.1)

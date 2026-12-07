@@ -5,6 +5,7 @@ ESC: cikis   SPACE: duraklat   M: fare kontrolunu ac/kapat   H: yardim
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import threading
@@ -22,7 +23,8 @@ BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__
 MODEL = BASE / "hand_landmarker.task"
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
              "hand_landmarker/float16/1/hand_landmarker.task")
-WINDOW = "Alper FingerMouse X  |  ESC cikis  SPACE duraklat  M fare  H yardim"
+WINDOW = "Alper FingerMouse X  |  ESC cikis  SPACE duraklat  C kalibre  M fare  H yardim"
+CAL_FILE = BASE / "kalibrasyon.json"
 CONNECTIONS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10),
                (10, 11), (11, 12), (9, 13), (13, 14), (14, 15), (15, 16), (13, 17), (17, 18),
                (18, 19), (19, 20), (0, 17)]
@@ -30,7 +32,8 @@ HELP = [
     "Isaret parmagi: imleci oynat",
     "Bas+isaret kisa kapat-ac: AC (cift tik)",
     "Bas+isaret birlestir, tut/kaydir: surukle",
-    "Bas+orta birlestir: sag tik",
+    "Bas+orta birlestir, 0.35 sn tut: sag tik",
+    "C: kalibre et (4 sn eli ekran koselerine gezdir)",
     "V yap, eli asagi/yukari indir: kaydir (tuttukca devam)",
     "Bas parmak yukari 1 sn: duraklat/devam",
     "Yumruk / el yok: birak",
@@ -111,6 +114,15 @@ def draw(frame, lm, ctl, fps, mouse_on, show_help, backend):
             cv2.circle(frame, p, 4, colors[min(4, max(0, (i - 1) // 4))], -1)
         cv2.putText(frame, ctl.label, (pts[0][0] - 40, pts[0][1] + 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+    # Aktif alan (kamerada imlecin tum ekrana karsilik geldigi kutu)
+    x0, x1, y0, y1 = ctl.area
+    cv2.rectangle(frame, (int(x0 * w), int(y0 * h)), (int(x1 * w), int(y1 * h)), (255, 200, 0), 1)
+    if lm and any(p[1] > 0.93 or p[0] < 0.03 or p[0] > 0.97 for p in lm):
+        cv2.putText(frame, "Elin kenarda: kamerayi asagi egin ya da eli kaldir", (10, h - 15),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 140, 255), 2)
+    if ctl.calibrating:
+        cv2.putText(frame, "KALIBRASYON: eli ekranin 4 kosesine gezdir", (10, h // 2),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
     state = "DURAKLATILDI" if ctl.paused else ctl.mode.upper()
     cv2.rectangle(frame, (0, 0), (w, 30), (20, 20, 20), -1)
     cv2.putText(frame, f"FPS {fps:4.1f} | {state} | Fare: {'ACIK' if mouse_on else 'KAPALI'} (M) | {backend}",
@@ -144,13 +156,20 @@ def main(argv=None):
     opts = mp.tasks.vision.HandLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO, num_hands=1,
-        min_hand_detection_confidence=0.6, min_hand_presence_confidence=0.6,
+        min_hand_detection_confidence=0.5, min_hand_presence_confidence=0.5,
         min_tracking_confidence=0.5)
     landmarker = mp.tasks.vision.HandLandmarker.create_from_options(opts)
 
     cam = LatestFrame(open_camera(args.camera))
     mouse_on = True
     ctl = GestureController(real_mouse, smoothing=args.smoothing, open_with_double=not args.single_click)
+    try:
+        area = json.loads(CAL_FILE.read_text())
+        if len(area) == 4:
+            ctl.area = [float(v) for v in area]
+    except Exception:
+        pass
+    was_cal = False
     show_help = True
     seq, fps, t_prev, t0 = 0, 0.0, time.perf_counter(), time.perf_counter()
     try:
@@ -165,6 +184,12 @@ def main(argv=None):
             lm = [(p.x, p.y) for p in res.hand_landmarks[0]] if res.hand_landmarks else None
             ctl.mouse = real_mouse if mouse_on else NullMouse(real_mouse)
             ctl.update(lm)
+            if was_cal and not ctl.calibrating:
+                try:
+                    CAL_FILE.write_text(json.dumps(ctl.area))
+                except OSError:
+                    pass
+            was_cal = ctl.calibrating
             now = time.perf_counter()
             fps = 0.9 * fps + 0.1 / max(1e-3, now - t_prev)
             t_prev = now
@@ -181,6 +206,8 @@ def main(argv=None):
             elif key in (ord("m"), ord("M")):
                 mouse_on = not mouse_on
                 ctl.release()
+            elif key in (ord("c"), ord("C")):
+                ctl.start_calibration()
             elif key in (ord("h"), ord("H")):
                 show_help = not show_help
     except KeyboardInterrupt:
