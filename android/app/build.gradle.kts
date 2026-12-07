@@ -20,6 +20,7 @@ android {
             val ks = System.getenv("AIRTOUCH_KEYSTORE")
             if (ks != null && file(ks).exists()) {
                 storeFile = file(ks)
+                storeType = "pkcs12"
                 storePassword = System.getenv("AIRTOUCH_KEYSTORE_PASS")
                 keyAlias = System.getenv("AIRTOUCH_KEY_ALIAS")
                 keyPassword = System.getenv("AIRTOUCH_KEY_PASS")
