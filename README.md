@@ -1,12 +1,12 @@
-# 🖐️ FingerMouse X + AirTouch
+# 🖐️ Alper FingerMouse X + Alper AirTouch
 
 Kamerayla el hareketlerinden cihaz kontrolü. Tek proje, üç platform:
 
 | Platform | Ne yapar | Nasıl çalıştırılır |
 |---|---|---|
-| **Windows 10/11** | Web kamerasıyla fare: imleç, tık, sürükle, sağ tık, kaydır | `run.bat` çift tık (ya da Releases'teki `FingerMouseX-windows.zip`) |
+| **Windows 10/11** | Web kamerasıyla fare: imleç, tık, sürükle, sağ tık, kaydır | `run.bat` çift tık (ya da Releases'teki `AlperFingerMouseX-windows-1.5.zip`, içindeki `AlperFingerMouseX.exe`) |
 | **Kali / Linux** (X11 + Wayland) | Aynı | `./run.sh` |
-| **Android** (AirTouch) | Ön kamerayla telefonun kendisi: dokun, sürükle, kaydır, geri, ana ekran, son uygulamalar, bildirimler, ekran görüntüsü | `AirTouch.apk` kur |
+| **Android** (Alper AirTouch) | Ön kamerayla telefonun kendisi: dokun, sürükle, kaydır, geri, ana ekran, son uygulamalar, bildirimler, ekran görüntüsü | Releases'teki `AirTouch-1.5.apk` kur |
 
 Görüntüler cihazda işlenir (Google MediaPipe Hand Landmarker); hiçbir yere gönderilmez.
 
