@@ -1,0 +1,92 @@
+package com.yusufalper.airtouch
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.View
+
+/** Ekran ustu imlec + basili tutma halkasi + kose HUD'unda el iskeleti. Dokunmalari engellemez. */
+class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
+    private val dp = resources.displayMetrics.density
+    var state = EngineState()
+    var hand: Hand? = null
+    var toast: String? = null
+    var toastUntil = 0L
+
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val prog = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * dp; strokeCap = Paint.Cap.ROUND; color = Color.WHITE }
+    private val bone = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2 * dp; color = Color.argb(220, 0, 229, 160) }
+    private val joint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val hud = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 11, 15, 20) }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 12 * dp }
+    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 15 * dp; textAlign = Paint.Align.CENTER }
+    private val oval = RectF()
+
+    private val bones = intArrayOf(0,1, 1,2, 2,3, 3,4, 0,5, 5,6, 6,7, 7,8, 5,9, 9,10, 10,11, 11,12,
+        9,13, 13,14, 14,15, 15,16, 13,17, 17,18, 18,19, 19,20, 0,17)
+
+    private fun color(): Int = when {
+        state.paused -> Color.rgb(140, 140, 140)
+        state.mode == "pinch" || state.mode == "tap" -> Color.rgb(255, 196, 0)
+        state.mode == "drag" -> Color.rgb(255, 80, 80)
+        state.mode == "scroll" -> Color.rgb(80, 170, 255)
+        state.mode == "hold" -> Color.rgb(200, 120, 255)
+        else -> Color.rgb(0, 229, 160)
+    }
+
+    fun label(): String = when {
+        state.paused -> "Duraklatildi"
+        state.mode == "drag" -> "Surukle"
+        state.mode == "scroll" -> "Kaydir"
+        state.pose == Pose.OPEN -> "Geri"
+        state.pose == Pose.THREE -> "Ana ekran"
+        state.pose == Pose.PINKY -> "Son uygulamalar"
+        state.pose == Pose.ROCK -> "Bildirimler"
+        state.pose == Pose.THUMBS_UP -> "Duraklat"
+        else -> ""
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        if (state.hand || state.paused) {
+            val x = state.x * w; val y = state.y * h
+            val col = color()
+            val r = (if (state.mode == "pinch" || state.mode == "drag") 10 else 14) * dp
+            fill.color = Color.argb(90, Color.red(col), Color.green(col), Color.blue(col))
+            ring.color = col
+            c.drawCircle(x, y, r, fill)
+            c.drawCircle(x, y, r, ring)
+            c.drawCircle(x, y, 2.5f * dp, joint)
+            if (state.progress > 0f && state.mode != "pinch") {
+                val rr = r + 7 * dp
+                oval.set(x - rr, y - rr, x + rr, y + rr)
+                c.drawArc(oval, -90f, 360f * state.progress, false, prog)
+            }
+            val l = label()
+            if (l.isNotEmpty() && (state.progress > 0.05f || state.mode == "drag" || state.mode == "scroll" || state.paused))
+                c.drawText(l, x, y - r - 14 * dp, big)
+        }
+        // Kose HUD: el iskeleti + FPS
+        val hd = hand
+        if (settings.showPreview && AirBus.running) {
+            val s = 92 * dp; val left = w - s - 10 * dp; val top = 40 * dp
+            c.drawRoundRect(left, top, left + s, top + s + 16 * dp, 12 * dp, 12 * dp, hud)
+            if (hd != null) {
+                for (i in bones.indices step 2) {
+                    val a = hd[bones[i]]; val b = hd[bones[i + 1]]
+                    c.drawLine(left + a[0] * s, top + a[1] * s, left + b[0] * s, top + b[1] * s, bone)
+                }
+                for (p in hd) c.drawCircle(left + p[0] * s, top + p[1] * s, 1.8f * dp, joint)
+            }
+            c.drawText("${AirBus.fps.toInt()} fps  ${state.pose.name.lowercase()}", left + 6 * dp, top + s + 11 * dp, text)
+        }
+        val t = toast
+        if (t != null && System.currentTimeMillis() < toastUntil) {
+            c.drawRoundRect(w / 2 - 110 * dp, h - 140 * dp, w / 2 + 110 * dp, h - 104 * dp, 18 * dp, 18 * dp, hud)
+            c.drawText(t, w / 2, h - 116 * dp, big)
+        }
+    }
+}

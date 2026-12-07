@@ -1,0 +1,194 @@
+"""FingerMouse X - Windows + Linux (Kali) web kamerasi ile el hareketli fare.
+
+ESC: cikis   SPACE: duraklat   M: fare kontrolunu ac/kapat   H: yardim
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.request import urlopen
+
+import cv2
+import mediapipe as mp
+
+from .backends import create_mouse, session_type
+from .controller import GestureController
+
+BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+MODEL = BASE / "hand_landmarker.task"
+MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
+             "hand_landmarker/float16/1/hand_landmarker.task")
+WINDOW = "FingerMouse X  |  ESC cikis  SPACE duraklat  M fare  H yardim"
+CONNECTIONS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10),
+               (10, 11), (11, 12), (9, 13), (13, 14), (14, 15), (15, 16), (13, 17), (17, 18),
+               (18, 19), (19, 20), (0, 17)]
+HELP = [
+    "Isaret parmagi: imleci oynat",
+    "Bas+isaret kisa birlestir: sol tik (iki kez = cift tik)",
+    "Bas+isaret birlestir & tut: surukle",
+    "Bas+orta birlestir: sag tik",
+    "Isaret+orta (V): yukari/asagi kaydir",
+    "Bas parmak yukari 1 sn: duraklat/devam",
+    "Yumruk / el yok: birak",
+]
+
+
+def download_model():
+    if MODEL.exists() and MODEL.stat().st_size > 1_000_000:
+        return
+    print("Ilk acilis: el takip modeli indiriliyor...")
+    tmp = MODEL.with_suffix(".part")
+    with urlopen(MODEL_URL, timeout=60) as r, tmp.open("wb") as f:
+        f.write(r.read())
+    tmp.replace(MODEL)
+
+
+def open_camera(index: int):
+    if os.name == "nt":
+        backends = [cv2.CAP_DSHOW, cv2.CAP_MSMF, cv2.CAP_ANY]
+    elif sys.platform.startswith("linux"):
+        backends = [cv2.CAP_V4L2, cv2.CAP_ANY]
+    else:
+        backends = [cv2.CAP_ANY]
+    for be in backends:
+        cam = cv2.VideoCapture(index, be)
+        if cam.isOpened():
+            cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            cam.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            cam.set(cv2.CAP_PROP_FPS, 30)
+            cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            ok, _ = cam.read()
+            if ok:
+                return cam
+        cam.release()
+    hint = ("Linux: `ls /dev/video*` ve `sudo usermod -aG video $USER` (sonra oturumu yeniden ac)."
+            if sys.platform.startswith("linux") else
+            "Windows: Ayarlar > Gizlilik > Kamera > masaustu uygulamalarina izin ver.")
+    raise SystemExit(f"Kamera {index} acilamadi. {hint} Baska kamera icin: --camera 1")
+
+
+class LatestFrame:
+    """Kameradan sadece en yeni kareyi tutar (gecikmeyi azaltir)."""
+
+    def __init__(self, cam):
+        self.cam, self.frame, self.seq, self.running = cam, None, 0, True
+        self.cond = threading.Condition()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while self.running:
+            ok, frame = self.cam.read()
+            if not ok:
+                time.sleep(0.01)
+                continue
+            with self.cond:
+                self.frame, self.seq = frame, self.seq + 1
+                self.cond.notify_all()
+
+    def read(self, last_seq):
+        with self.cond:
+            self.cond.wait_for(lambda: self.seq != last_seq or not self.running, timeout=1.0)
+            return self.seq, self.frame
+
+    def stop(self):
+        self.running = False
+        self.cam.release()
+
+
+def draw(frame, lm, ctl, fps, mouse_on, show_help, backend):
+    h, w = frame.shape[:2]
+    if lm:
+        pts = [(int(x * w), int(y * h)) for x, y in lm]
+        for a, b in CONNECTIONS:
+            cv2.line(frame, pts[a], pts[b], (230, 230, 230), 2)
+        colors = [(255, 80, 80), (0, 200, 255), (0, 255, 120), (255, 120, 255), (255, 200, 0)]
+        for i, p in enumerate(pts):
+            cv2.circle(frame, p, 4, colors[min(4, max(0, (i - 1) // 4))], -1)
+        cv2.putText(frame, ctl.label, (pts[0][0] - 40, pts[0][1] + 30),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+    state = "DURAKLATILDI" if ctl.paused else ctl.mode.upper()
+    cv2.rectangle(frame, (0, 0), (w, 30), (20, 20, 20), -1)
+    cv2.putText(frame, f"FPS {fps:4.1f} | {state} | Fare: {'ACIK' if mouse_on else 'KAPALI'} (M) | {backend}",
+                (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (80, 255, 80), 1)
+    if show_help:
+        for i, line in enumerate(HELP):
+            cv2.putText(frame, line, (10, 60 + i * 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
+
+
+class NullMouse:
+    def __init__(self, real):
+        self.width, self.height = real.width, real.height
+
+    def __getattr__(self, _):
+        return lambda *a, **k: None
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="FingerMouse X")
+    ap.add_argument("--camera", type=int, default=0)
+    ap.add_argument("--backend", choices=["pynput", "ydotool", "dry"], default=None)
+    ap.add_argument("--smoothing", type=float, default=0.35)
+    ap.add_argument("--no-window", action="store_true", help="kamera penceresi gosterme")
+    args = ap.parse_args(argv)
+
+    real_mouse = create_mouse(args.backend)
+    print(f"Oturum: {session_type()} | fare arka ucu: {real_mouse.name} | ekran {real_mouse.width}x{real_mouse.height}")
+
+    download_model()
+    opts = mp.tasks.vision.HandLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL)),
+        running_mode=mp.tasks.vision.RunningMode.VIDEO, num_hands=1,
+        min_hand_detection_confidence=0.6, min_hand_presence_confidence=0.6,
+        min_tracking_confidence=0.5)
+    landmarker = mp.tasks.vision.HandLandmarker.create_from_options(opts)
+
+    cam = LatestFrame(open_camera(args.camera))
+    mouse_on = True
+    ctl = GestureController(real_mouse, smoothing=args.smoothing)
+    show_help = True
+    seq, fps, t_prev, t0 = 0, 0.0, time.perf_counter(), time.perf_counter()
+    try:
+        while True:
+            seq, frame = cam.read(seq)
+            if frame is None:
+                continue
+            frame = cv2.flip(frame, 1)
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            ts = int((time.perf_counter() - t0) * 1000)
+            res = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
+            lm = [(p.x, p.y) for p in res.hand_landmarks[0]] if res.hand_landmarks else None
+            ctl.mouse = real_mouse if mouse_on else NullMouse(real_mouse)
+            ctl.update(lm)
+            now = time.perf_counter()
+            fps = 0.9 * fps + 0.1 / max(1e-3, now - t_prev)
+            t_prev = now
+            if args.no_window:
+                continue
+            draw(frame, lm, ctl, fps, mouse_on, show_help, real_mouse.name)
+            cv2.imshow(WINDOW, frame)
+            key = cv2.waitKey(1) & 0xFF
+            if key == 27:
+                break
+            if key == 32:
+                ctl.paused = not ctl.paused
+                ctl.release()
+            elif key in (ord("m"), ord("M")):
+                mouse_on = not mouse_on
+                ctl.release()
+            elif key in (ord("h"), ord("H")):
+                show_help = not show_help
+    except KeyboardInterrupt:
+        pass
+    finally:
+        ctl.release()
+        cam.stop()
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()

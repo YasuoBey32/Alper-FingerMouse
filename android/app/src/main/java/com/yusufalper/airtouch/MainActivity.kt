@@ -1,0 +1,184 @@
+package com.yusufalper.airtouch
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings as SysSettings
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var settings: Settings
+    private lateinit var status: TextView
+    private lateinit var a11yBtn: Button
+    private lateinit var startBtn: Button
+    private val dp get() = resources.displayMetrics.density
+    private val accent = Color.rgb(0, 229, 160)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        settings = Settings(this)
+        setContentView(build())
+        AirBus.statusListener = { runOnUiThread { refresh() } }
+        if (intent?.getBooleanExtra("toggle", false) == true) toggle()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("toggle", false)) toggle()
+    }
+
+    override fun onResume() { super.onResume(); refresh() }
+
+    private fun a11yOn() = GestureAccessibilityService.instance != null
+
+    private fun refresh() {
+        val cam = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        a11yBtn.text = if (a11yOn()) "✓ Erişilebilirlik izni verildi" else "1) Erişilebilirlik iznini aç"
+        a11yBtn.isEnabled = !a11yOn()
+        startBtn.text = if (AirBus.running) "AirTouch'ı durdur" else "AirTouch'ı başlat"
+        val err = AirBus.lastError
+        status.text = when {
+            err != null && !AirBus.running -> "Hata: $err"
+            !a11yOn() -> "Önce erişilebilirlik iznini aç: Ayarlar → Erişilebilirlik → Yüklü uygulamalar → AirTouch."
+            !cam -> "Kamera izni gerekli."
+            AirBus.running -> "Aktif. Uygulamadan çıkabilirsin; imleç her ekranda çalışır."
+            else -> "Hazır."
+        }
+    }
+
+    private fun toggle() {
+        if (AirBus.running) { CameraService.stop(this); return }
+        if (!a11yOn()) { openA11y(); return }
+        val need = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+            need += Manifest.permission.CAMERA
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            need += Manifest.permission.POST_NOTIFICATIONS
+        if (need.isNotEmpty()) { ActivityCompat.requestPermissions(this, need.toTypedArray(), 1); return }
+        AirBus.lastError = null
+        CameraService.start(this)
+        refresh()
+    }
+
+    override fun onRequestPermissionsResult(rc: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(rc, perms, res)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) toggle()
+        else refresh()
+    }
+
+    private fun openA11y() = startActivity(Intent(SysSettings.ACTION_ACCESSIBILITY_SETTINGS))
+
+    // ---------------- Arayuz ----------------
+    private fun build(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (28 * dp).toInt(), (20 * dp).toInt(), (28 * dp).toInt())
+            setBackgroundColor(Color.rgb(11, 15, 20))
+        }
+        root.addView(TextView(this).apply {
+            text = "AirTouch"; textSize = 30f; setTextColor(accent); typeface = Typeface.DEFAULT_BOLD
+        })
+        root.addView(TextView(this).apply {
+            text = "Telefonunu dokunmadan, el hareketleriyle kontrol et."
+            textSize = 15f; setTextColor(Color.rgb(170, 180, 190)); setPadding(0, 0, 0, (18 * dp).toInt())
+        })
+        a11yBtn = button("") { openA11y() }; root.addView(a11yBtn)
+        startBtn = button("") { toggle() }; root.addView(startBtn)
+        status = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE); setPadding(0, (10 * dp).toInt(), 0, (18 * dp).toInt()) }
+        root.addView(status)
+
+        root.addView(header("Hareketler"))
+        val guide = listOf(
+            "☝️  İşaret parmağı" to "İmleci oynat (eli kaydır)",
+            "🤏  Baş + işaret kısa birleştir" to "Dokun (iki kez = çift dokun)",
+            "🤏  Birleştir ve tut, sonra hareket et" to "Sürükle / uzun bas",
+            "✌️  V işareti + eli yukarı/aşağı/yana" to "Kaydır, sayfa çevir",
+            "🖐️  Açık avuç 0.7 sn" to "Geri",
+            "🤟  Üç parmak 0.7 sn" to "Ana ekran",
+            "🤙  Sadece serçe parmak 0.7 sn" to "Son uygulamalar",
+            "🤘  İşaret + serçe 0.7 sn" to "Bildirim paneli",
+            "👌  Baş + orta parmak" to "Ekran görüntüsü",
+            "👍  Başparmak yukarı 1 sn" to "Duraklat / devam",
+            "✊  Yumruk" to "Bekle (hiçbir şey yapma)",
+        )
+        for ((g, a) in guide) root.addView(row(g, a))
+
+        root.addView(header("Ayarlar"))
+        root.addView(slider("İmleç hassasiyeti", ((settings.margin - 0.05f) / 0.30f * 100).toInt()) {
+            settings.margin = 0.05f + it / 100f * 0.30f
+        })
+        root.addView(slider("Kaydırma hızı", ((settings.scrollSpeed - 0.5f) / 1.5f * 100).toInt()) {
+            settings.scrollSpeed = 0.5f + it / 100f * 1.5f
+        })
+        root.addView(switch("Titreşimli geri bildirim", settings.haptics) { settings.haptics = it })
+        root.addView(switch("Köşede el iskeleti + FPS", settings.showPreview) { settings.showPreview = it })
+        root.addView(switch("GPU hızlandırma (yeniden başlatınca)", settings.gpu) { settings.gpu = it })
+
+        root.addView(TextView(this).apply {
+            text = "\nİpuçları: Telefonu sabit bir yere koy, elin kameradan 30-50 cm uzakta olsun, ortam aydınlık olsun. " +
+                "Bildirim çekmecesine AirTouch kutucuğunu ekleyip hızlı aç/kapat yapabilirsin.\n\n" +
+                "Gizlilik: Kamera görüntüsü sadece cihazda işlenir; kaydedilmez, hiçbir yere gönderilmez. " +
+                "Ekran içeriği okunmaz."
+            textSize = 13f; setTextColor(Color.rgb(140, 150, 160))
+        })
+        return ScrollView(this).apply { addView(root); setBackgroundColor(Color.rgb(11, 15, 20)) }
+    }
+
+    private fun button(t: String, on: () -> Unit) = Button(this).apply {
+        text = t; isAllCaps = false; textSize = 16f; setTextColor(Color.rgb(11, 15, 20))
+        background = GradientDrawable().apply { setColor(accent); cornerRadius = 14 * dp }
+        layoutParams = LinearLayout.LayoutParams(-1, (54 * dp).toInt()).apply { topMargin = (10 * dp).toInt() }
+        setOnClickListener { on() }
+    }
+
+    private fun header(t: String) = TextView(this).apply {
+        text = t; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
+        setPadding(0, (16 * dp).toInt(), 0, (8 * dp).toInt())
+    }
+
+    private fun row(g: String, a: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+        background = GradientDrawable().apply { setColor(Color.rgb(20, 27, 35)); cornerRadius = 10 * dp }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (6 * dp).toInt() }
+        addView(TextView(context).apply { text = g; textSize = 14f; setTextColor(Color.WHITE) })
+        addView(TextView(context).apply { text = a; textSize = 13f; setTextColor(accent) })
+    }
+
+    private fun slider(label: String, value: Int, on: (Int) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(TextView(context).apply { text = label; setTextColor(Color.WHITE); textSize = 14f })
+        addView(SeekBar(context).apply {
+            max = 100; progress = value.coerceIn(0, 100)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { if (u) on(p) }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        })
+    }
+
+    @Suppress("UseSwitchCompatOrMaterialCode")
+    private fun switch(label: String, value: Boolean, on: (Boolean) -> Unit) = Switch(this).apply {
+        text = label; isChecked = value; setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt())
+        setOnCheckedChangeListener { _, c -> on(c) }
+    }
+}

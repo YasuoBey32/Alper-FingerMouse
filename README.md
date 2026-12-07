@@ -1,0 +1,64 @@
+# 🖐️ FingerMouse X + AirTouch
+
+Kamerayla el hareketlerinden cihaz kontrolü. Tek proje, üç platform:
+
+| Platform | Ne yapar | Nasıl çalıştırılır |
+|---|---|---|
+| **Windows 10/11** | Web kamerasıyla fare: imleç, tık, sürükle, sağ tık, kaydır | `run.bat` çift tık (ya da Releases'teki `FingerMouseX-windows.zip`) |
+| **Kali / Linux** (X11 + Wayland) | Aynı | `./run.sh` |
+| **Android** (AirTouch) | Ön kamerayla telefonun kendisi: dokun, sürükle, kaydır, geri, ana ekran, son uygulamalar, bildirimler, ekran görüntüsü | `AirTouch.apk` kur |
+
+Görüntüler cihazda işlenir (Google MediaPipe Hand Landmarker); hiçbir yere gönderilmez.
+
+## Masaüstü hareketleri
+
+| Hareket | İşlem |
+|---|---|
+| ☝️ Sadece işaret parmağı | İmleç |
+| 🤏 Baş+işaret kısa birleştir | Sol tık (iki kez = çift tık) |
+| 🤏 Birleştir ve tut | Sürükle-bırak |
+| 👌 Baş+orta birleştir | Sağ tık |
+| ✌️ V + eli yukarı/aşağı | Kaydır |
+| 👍 Başparmak yukarı 1 sn | Duraklat / devam |
+| ✊ Yumruk / el yok | Bırak |
+
+Tuşlar (kamera penceresinde): `ESC` çıkış, `SPACE` duraklat, `M` fareyi aç/kapat, `H` yardım. Seçenekler: `--camera 1`, `--backend pynput|ydotool|dry`, `--no-window`.
+
+### Kali Linux notları
+```bash
+sudo apt install -y python3-venv python3-dev python3-tk build-essential libegl1 libgl1
+sudo usermod -aG video $USER     # kamera izni (çıkış-giriş yap)
+./run.sh
+```
+- **X11 oturumu**: doğrudan çalışır (pynput).
+- **Wayland oturumu**: tüm masaüstünde imleç için `sudo apt install ydotool && sudo systemctl enable --now ydotoold` (ya da girişte Xorg seç).
+
+## Android (AirTouch) kurulumu
+1. `AirTouch.apk`'yı kur (Bilinmeyen kaynaklara izin ver).
+2. **Android 13+**: Ayarlar → Uygulamalar → AirTouch → sağ üst ⋮ → **Kısıtlı ayarlara izin ver**.
+3. Uygulamayı aç → **Erişilebilirlik iznini aç** → AirTouch'ı etkinleştir.
+4. **Başlat** → kamera izni ver. Artık her ekranda imleç var.
+5. İstersen bildirim çekmecesine **AirTouch** kutucuğunu ekle.
+
+| Hareket | İşlem |
+|---|---|
+| ☝️ İşaret parmağı | İmleç |
+| 🤏 Kısa birleştir | Dokun |
+| 🤏 Birleştir-tut-hareket | Sürükle / uzun bas |
+| ✌️ V + yukarı/aşağı/yana | Kaydır / sayfa çevir |
+| 🖐️ Açık avuç 0.7 sn | Geri |
+| 🤟 Üç parmak 0.7 sn | Ana ekran |
+| 🤙 Serçe parmak 0.7 sn | Son uygulamalar |
+| 🤘 İşaret+serçe 0.7 sn | Bildirimler |
+| 👌 Baş+orta | Ekran görüntüsü |
+| 👍 Başparmak 1 sn | Duraklat / devam |
+
+## Geliştirme
+```bash
+python -m unittest discover -s tests -v     # hareket mantığı testleri
+cd android && gradle assembleRelease        # APK (JDK 17 + Android SDK)
+```
+GitHub Actions her push'ta APK'yı ve Windows paketini derler; `v*` etiketi Release oluşturur.
+
+## Lisans
+MIT. `fmx/gesture_math.py` [tuncaylore/fingermouse](https://github.com/tuncaylore/fingermouse) projesinden (MIT).

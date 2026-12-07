@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+hand_landmarker.task
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/*.task
+dist/
+build/
+*.spec
