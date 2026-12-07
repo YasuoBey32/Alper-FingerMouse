@@ -171,6 +171,13 @@ class GestureEngine(private val settings: Settings) {
         deb.reset(); scrolledThisV = false; peaceLost = -1
     }
 
+    /** Dikey: el alt kenarda kaybolmasin diye alan yukari kaydirildi (ekranin altina el kadrajdan cikmadan ulasilir). */
+    private fun mapY(v: Float): Float {
+        val m = settings.margin
+        val top = m * 0.6f; val bottom = 1f - m * 1.8f
+        return ((v - top) / (bottom - top)).coerceIn(0f, 1f)
+    }
+
     private fun map(v: Float): Float {
         val m = settings.margin
         return ((v - m) / (1f - 2f * m)).coerceIn(0f, 1f)
@@ -194,7 +201,7 @@ class GestureEngine(private val settings: Settings) {
         if (t - handSince < WARMUP_MS || !inFrame) {
             deb.update(Pose.NONE); holdPose = Pose.NONE
             if (pinchStart < 0) {
-                val a0 = h[Lm.INDEX_MCP]; cx = fx.filter(map(a0[0]), t); cy = fy.filter(map(a0[1]), t)
+                val a0 = h[Lm.INDEX_MCP]; cx = fx.filter(map(a0[0]), t); cy = fy.filter(mapY(a0[1]), t)
                 return EngineState(true, cx, cy, Pose.NONE, if (paused) "paused" else "idle", 0f, paused)
             }
         }
@@ -233,7 +240,7 @@ class GestureEngine(private val settings: Settings) {
         // ---- Imlec: isaret parmagi kok eklemi (pinch sirasinda zipla(ma)z) ----
         val a = h[Lm.INDEX_MCP]
         val tx = fx.filter(map(a[0]), t)
-        val ty = fy.filter(map(a[1]), t)
+        val ty = fy.filter(mapY(a[1]), t)
         val pinchL = left.update(HandMath.pinch(h, Lm.INDEX_TIP))
         val pinchR = right.update(HandMath.pinch(h, Lm.MIDDLE_TIP)) && !pinchL
 

@@ -15,6 +15,7 @@ THUMBS_HOLD = 1.0          # bas parmak yukari bu kadar tutulursa duraklat/devam
 SCROLL_RATE = 260.0        # V joystick: merkezden uzaklik basina saniyede adim
 SCROLL_DEAD = 0.035
 PINCH_ON, PINCH_OFF = 0.36, 0.52
+Y_TOP, Y_BOTTOM = 0.10, 0.60   # imlec icin kamerada kullanilan dikey alan
 
 
 def hand_scale(lm) -> float:
@@ -122,7 +123,12 @@ class GestureController:
         """Imlec hedefi: isaret parmagi kok eklemi (pinch'te kaymaz)."""
         x, y = xy(lm[5])
         x, y = self.fx(x, dt), self.fy(y, dt)
-        return map_to_screen(x, y, self.mouse.width, self.mouse.height, self.margin)
+        # El kameranin alt kenarina inince kaybolur; bu yuzden dikey alan yukari kaydirildi:
+        # kamerada y 0.10..0.60 -> ekranin tamami (gorev cubugu dahil), el kadrajdan cikmadan.
+        m = self.margin
+        fx = max(0.0, min(1.0, (x - m) / (1 - 2 * m)))
+        fy = max(0.0, min(1.0, (y - Y_TOP) / (Y_BOTTOM - Y_TOP)))
+        return 2 + fx * (self.mouse.width - 4), 2 + fy * (self.mouse.height - 4)
 
     def _move(self, tx, ty):
         if self.cursor is None or hypot(tx - self.cursor[0], ty - self.cursor[1]) >= 1.5:
