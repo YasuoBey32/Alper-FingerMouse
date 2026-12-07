@@ -88,6 +88,9 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
         for (act in a) when (act) {
             is Act.Tap -> tap(act.x, act.y)
             is Act.Stroke -> stroke(act.pts)
+            is Act.DragStart -> dragStart(act.x, act.y)
+            is Act.DragMove -> { dragTarget = px(act.x, act.y); pumpDrag() }
+            is Act.DragEnd -> { dragTarget = px(act.x, act.y); dragEnding = true; pumpDrag() }
             is Act.Swipe -> { swipe(act); if (act.dy == 0f) buzz(15) }
             is Act.Global -> { performGlobalAction(act.action); buzz(25) }
             is Act.Screenshot -> {
@@ -139,6 +142,55 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
         dispatch(path, max(60L, dur))
         buzz(20)
     }
+
+    // ---- Canli surukleme (continueStroke): parmak basili, el hareketiyle akar ----
+    private var dragStroke: GestureDescription.StrokeDescription? = null
+    private var dragPos: Pair<Float, Float>? = null
+    private var dragTarget: Pair<Float, Float>? = null
+    private var dragBusy = false
+    private var dragEnding = false
+
+    private fun dragStart(x: Float, y: Float) {
+        val p = px(x, y)
+        dragPos = p; dragTarget = p; dragEnding = false
+        val path = Path().apply { moveTo(p.first, p.second); lineTo(p.first + 0.5f, p.second) }
+        val sd = GestureDescription.StrokeDescription(path, 0, 30, true)
+        dragStroke = sd
+        sendDrag(sd, Pair(p.first + 0.5f, p.second))
+        buzz(20)
+    }
+
+    private fun pumpDrag() {
+        val sd = dragStroke ?: return
+        if (dragBusy) return
+        val from = dragPos ?: return
+        val to = dragTarget ?: return
+        val end = dragEnding
+        if (!end && kotlin.math.hypot(to.first - from.first, to.second - from.second) < 2f) return
+        val path = Path().apply {
+            moveTo(from.first, from.second)
+            // ayni nokta ise kucuk bir adim (bos yol kabul edilmez)
+            if (to == from) lineTo(to.first + 0.5f, to.second) else lineTo(to.first, to.second)
+        }
+        val next = try { sd.continueStroke(path, 0, 30, !end) } catch (e: Exception) { dragReset(); return }
+        dragStroke = if (end) null else next
+        sendDrag(next, if (to == from) Pair(to.first + 0.5f, to.second) else to)
+        if (end) { dragEnding = false }
+    }
+
+    private fun sendDrag(sd: GestureDescription.StrokeDescription, endPos: Pair<Float, Float>) {
+        dragBusy = true
+        val ok = dispatchGesture(GestureDescription.Builder().addStroke(sd).build(), object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                dragBusy = false; dragPos = endPos
+                if (dragStroke != null || dragEnding) pumpDrag()
+            }
+            override fun onCancelled(g: GestureDescription?) { dragReset() }
+        }, null)
+        if (!ok) dragReset()
+    }
+
+    private fun dragReset() { dragBusy = false; dragStroke = null; dragEnding = false }
 
     private fun swipe(s: Act.Swipe) {
         val (x0, y0) = px(s.x - s.dx / 2, s.y - s.dy / 2)

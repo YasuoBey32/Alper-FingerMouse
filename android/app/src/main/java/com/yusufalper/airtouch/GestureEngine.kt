@@ -81,7 +81,10 @@ data class TPoint(val x: Float, val y: Float, val t: Long)
 
 sealed class Act {
     data class Tap(val x: Float, val y: Float) : Act()
-    data class Stroke(val pts: List<TPoint>) : Act()             // surukle / uzun bas + surukle
+    data class Stroke(val pts: List<TPoint>) : Act()             // (eski) kayitli yolu oynat
+    data class DragStart(val x: Float, val y: Float) : Act()     // canli surukleme: parmak bas
+    data class DragMove(val x: Float, val y: Float) : Act()
+    data class DragEnd(val x: Float, val y: Float) : Act()
     data class Swipe(val x: Float, val y: Float, val dx: Float, val dy: Float, val ms: Long = 180) : Act() // kaydirma
     data class Global(val action: Int) : Act()
     object Screenshot : Act()
@@ -133,6 +136,7 @@ class GestureEngine(private val settings: Settings) {
     private val right = Hysteresis(0.30f, 0.46f)
     private var cx = 0.5f; private var cy = 0.5f
     private var pinchStart = -1L
+    private var dragging = false
     private val stroke = ArrayList<TPoint>()
     private var rightFired = false
     private var holdPose = Pose.NONE; private var holdStart = 0L; private var lastGlobal = 0L
@@ -188,7 +192,8 @@ class GestureEngine(private val settings: Settings) {
             if (lostSince < 0) lostSince = t
             // El kisa sure kaybolursa (bulanik kare) hemen birakma
             if (t - lostSince > 250) {
-                if (pinchStart >= 0 && stroke.size > 1) out += Act.Stroke(stroke.toList())
+                if (dragging) out += Act.DragEnd(cx, cy)
+                dragging = false
                 resetHand(); fx.reset(); fy.reset(); handSince = -1
             }
             return EngineState(false, cx, cy, Pose.NONE, if (paused) "paused" else "idle", 0f, paused)
@@ -253,18 +258,23 @@ class GestureEngine(private val settings: Settings) {
 
         // ---- Bas + isaret: dokun / uzun bas / surukle ----
         if (pinchL) {
-            if (pinchStart < 0) { pinchStart = t; stroke.clear() }
+            if (pinchStart < 0) { pinchStart = t; stroke.clear(); dragging = false }
             stroke += TPoint(cx, cy, t)
             val dur = t - pinchStart
-            val mode = if (dur < TAP_MAX_MS) "pinch" else "drag"
+            val f = stroke.first()
+            val moved = hypot(cx - f.x, cy - f.y) > 0.025f
+            // Canli surukleme: parmak ekrana basili kalir ve elle birlikte hareket eder
+            if (!dragging && (dur >= TAP_MAX_MS || moved)) {
+                dragging = true; out += Act.DragStart(f.x, f.y)
+            }
+            if (dragging) out += Act.DragMove(cx, cy)
+            val mode = if (dragging) "drag" else "pinch"
             return EngineState(true, cx, cy, pose, mode, (dur / 600f).coerceIn(0f, 1f), false)
         }
         if (pinchStart >= 0) {
-            val dur = t - pinchStart
-            val moved = stroke.isNotEmpty() && hypot(stroke.last().x - stroke.first().x, stroke.last().y - stroke.first().y) > 0.02f
-            if (dur < TAP_MAX_MS && !moved) out += Act.Tap(stroke.first().x, stroke.first().y)
-            else { stroke += TPoint(cx, cy, t); out += Act.Stroke(stroke.toList()) }
-            pinchStart = -1; stroke.clear()
+            if (dragging) out += Act.DragEnd(cx, cy)
+            else out += Act.Tap(stroke.first().x, stroke.first().y)
+            pinchStart = -1; stroke.clear(); dragging = false
             return EngineState(true, cx, cy, pose, "tap", 0f, false)
         }
 

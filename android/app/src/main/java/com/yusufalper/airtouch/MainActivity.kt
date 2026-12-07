@@ -108,7 +108,7 @@ class MainActivity : AppCompatActivity() {
         val guide = listOf(
             "☝️  İşaret parmağı" to "İmleci oynat (eli kaydır)",
             "🤏  Baş + işaret kısa birleştir" to "Dokun (iki kez = çift dokun)",
-            "🤏  Birleştir ve tut, sonra hareket et" to "Sürükle / uzun bas",
+            "🤏  Birleştir, tut ve hareket et" to "Canlı sürükle / uzun bas",
             "✌️  V işareti sabit ~1 sn" to "Geri",
             "✌️  V yap, eli aşağı/yukarı indir-kaldır" to "Kaydır (tutunca devam eder)",
             "👋  Açık avucu sağa / sola savur" to "Sayfa değiştir (o yöne)",
