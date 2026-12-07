@@ -72,7 +72,7 @@ data class TPoint(val x: Float, val y: Float, val t: Long)
 sealed class Act {
     data class Tap(val x: Float, val y: Float) : Act()
     data class Stroke(val pts: List<TPoint>) : Act()             // surukle / uzun bas + surukle
-    data class Swipe(val x: Float, val y: Float, val dx: Float, val dy: Float) : Act() // kaydirma
+    data class Swipe(val x: Float, val y: Float, val dx: Float, val dy: Float, val ms: Long = 180) : Act() // kaydirma
     data class Global(val action: Int) : Act()
     object Screenshot : Act()
     object PauseToggled : Act()
@@ -110,12 +110,34 @@ class GestureEngine(private val settings: Settings) {
     private var scrollRefX = Float.NaN; private var scrollRefY = Float.NaN
     private var paused = false
     private var lostSince = -1L
+    // Avuc savurma (sayfa degistir) icin avuc merkezi gecmisi
+    private val palmHist = ArrayDeque<TPoint>()
+    private var lastFlick = 0L
+    private var holdAnchorX = 0f; private var holdAnchorY = 0f
+
+    /** Acik avucla hizli saga/sola savurma -> o yone sayfa. Bulanik karelerde poz kayabilir, o yuzden gecmis poza bakmaz. */
+    private fun flick(h: Hand, pose: Pose, t: Long, out: MutableList<Act>): Boolean {
+        val cx = (h[Lm.WRIST][0] + h[Lm.MIDDLE_MCP][0]) / 2f
+        val cy = (h[Lm.WRIST][1] + h[Lm.MIDDLE_MCP][1]) / 2f
+        if (pose == Pose.OPEN || palmHist.isNotEmpty()) palmHist.addLast(TPoint(cx, cy, t))
+        while (palmHist.isNotEmpty() && t - palmHist.first().t > 380) palmHist.removeFirst()
+        if (palmHist.size < 2 || t - lastFlick < 650) return false
+        val a = palmHist.first(); val b = palmHist.last()
+        val dx = b.x - a.x; val dy = b.y - a.y
+        if (abs(dx) > 0.18f * settings.flickSens && abs(dx) > 1.8f * abs(dy)) {
+            lastFlick = t; palmHist.clear(); holdPose = Pose.NONE
+            val dir = (if (dx > 0) 1f else -1f) * (if (settings.flickInvert) -1f else 1f)
+            out += Act.Swipe(0.5f, 0.5f, 0.7f * dir, 0f, 140)
+            return true
+        }
+        return false
+    }
 
     fun isPaused() = paused
     fun setPaused(p: Boolean) { paused = p; resetHand() }
 
     private fun resetHand() {
-        left.reset(); right.reset(); pinchStart = -1; stroke.clear()
+        left.reset(); right.reset(); pinchStart = -1; stroke.clear(); palmHist.clear()
         holdPose = Pose.NONE; scrollRefX = Float.NaN; scrollRefY = Float.NaN
     }
 
@@ -136,12 +158,18 @@ class GestureEngine(private val settings: Settings) {
         }
         lostSince = -1
         val pose = HandMath.pose(h)
+        val flicked = !paused && pinchStart < 0 && flick(h, pose, t, out)
+        if (flicked) return EngineState(true, cx, cy, pose, "flick", 0f, false)
 
         // ---- Basili tutma hareketleri (duraklat her zaman calisir) ----
         val holdable = pose == Pose.THUMBS_UP || (!paused && pose in setOf(Pose.OPEN, Pose.THREE, Pose.PINKY, Pose.ROCK))
         var progress = 0f
         if (holdable && pinchStart < 0) {
-            if (holdPose != pose) { holdPose = pose; holdStart = t }
+            val ax = h[Lm.MIDDLE_MCP][0]; val ay = h[Lm.MIDDLE_MCP][1]
+            // Tutma hareketi icin el sabit olmali; hareket ederse sayac bastan
+            if (holdPose != pose || hypot(ax - holdAnchorX, ay - holdAnchorY) > 0.05f) {
+                holdPose = pose; holdStart = t; holdAnchorX = ax; holdAnchorY = ay
+            }
             val need = if (pose == Pose.THUMBS_UP) PAUSE_HOLD_MS else HOLD_MS
             progress = ((t - holdStart).toFloat() / need).coerceIn(0f, 1f)
             if (progress >= 1f && t - lastGlobal > COOLDOWN_MS) {

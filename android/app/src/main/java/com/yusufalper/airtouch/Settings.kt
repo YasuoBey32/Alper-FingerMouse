@@ -22,6 +22,16 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("preview", true)
         set(v) = p.edit().putBoolean("preview", v).apply()
 
+    /** Savurma esigi carpani: kucuk = daha kolay tetiklenir. */
+    var flickSens: Float
+        get() = p.getFloat("flick", 1.0f)
+        set(v) = p.edit().putFloat("flick", v).apply()
+
+    /** Varsayilan: el saga -> sayfa saga kayar (ekrani elle itmek gibi). Ters: el saga -> sonraki sayfa. */
+    var flickInvert: Boolean
+        get() = p.getBoolean("flickInv", false)
+        set(v) = p.edit().putBoolean("flickInv", v).apply()
+
     var gpu: Boolean
         get() = p.getBoolean("gpu", true)
         set(v) = p.edit().putBoolean("gpu", v).apply()

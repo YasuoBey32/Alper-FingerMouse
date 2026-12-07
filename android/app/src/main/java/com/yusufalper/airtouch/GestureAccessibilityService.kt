@@ -88,7 +88,7 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
         for (act in a) when (act) {
             is Act.Tap -> tap(act.x, act.y)
             is Act.Stroke -> stroke(act.pts)
-            is Act.Swipe -> swipe(act)
+            is Act.Swipe -> { swipe(act); if (act.dy == 0f) buzz(15) }
             is Act.Global -> { performGlobalAction(act.action); buzz(25) }
             is Act.Screenshot -> {
                 if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
@@ -143,7 +143,7 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
     private fun swipe(s: Act.Swipe) {
         val (x0, y0) = px(s.x - s.dx / 2, s.y - s.dy / 2)
         val (x1, y1) = px(s.x + s.dx / 2, s.y + s.dy / 2)
-        dispatch(Path().apply { moveTo(x0, y0); lineTo(x1, y1) }, 180)
+        dispatch(Path().apply { moveTo(x0, y0); lineTo(x1, y1) }, s.ms)
     }
 
     private fun buzz(ms: Long) {

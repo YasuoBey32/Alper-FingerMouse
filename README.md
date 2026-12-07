@@ -46,7 +46,8 @@ sudo usermod -aG video $USER     # kamera izni (çıkış-giriş yap)
 | 🤏 Kısa birleştir | Dokun |
 | 🤏 Birleştir-tut-hareket | Sürükle / uzun bas |
 | ✌️ V + yukarı/aşağı/yana | Kaydır / sayfa çevir |
-| 🖐️ Açık avuç 0.7 sn | Geri |
+| 👋 Açık avucu sağa/sola savur | Sayfa değiştir |
+| 🖐️ Açık avuç sabit 0.7 sn | Geri |
 | 🤟 Üç parmak 0.7 sn | Ana ekran |
 | 🤙 Serçe parmak 0.7 sn | Son uygulamalar |
 | 🤘 İşaret+serçe 0.7 sn | Bildirimler |

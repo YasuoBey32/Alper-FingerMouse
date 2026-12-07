@@ -110,7 +110,8 @@ class MainActivity : AppCompatActivity() {
             "🤏  Baş + işaret kısa birleştir" to "Dokun (iki kez = çift dokun)",
             "🤏  Birleştir ve tut, sonra hareket et" to "Sürükle / uzun bas",
             "✌️  V işareti + eli yukarı/aşağı/yana" to "Kaydır, sayfa çevir",
-            "🖐️  Açık avuç 0.7 sn" to "Geri",
+            "👋  Açık avucu sağa / sola savur" to "Sayfa değiştir (o yöne)",
+            "🖐️  Açık avuç sabit 0.7 sn" to "Geri",
             "🤟  Üç parmak 0.7 sn" to "Ana ekran",
             "🤙  Sadece serçe parmak 0.7 sn" to "Son uygulamalar",
             "🤘  İşaret + serçe 0.7 sn" to "Bildirim paneli",
@@ -127,6 +128,10 @@ class MainActivity : AppCompatActivity() {
         root.addView(slider("Kaydırma hızı", ((settings.scrollSpeed - 0.5f) / 1.5f * 100).toInt()) {
             settings.scrollSpeed = 0.5f + it / 100f * 1.5f
         })
+        root.addView(slider("Sayfa savurma kolaylığı", ((1.6f - settings.flickSens) / 1.1f * 100).toInt()) {
+            settings.flickSens = 1.6f - it / 100f * 1.1f
+        })
+        root.addView(switch("Savurma yönünü ters çevir", settings.flickInvert) { settings.flickInvert = it })
         root.addView(switch("Titreşimli geri bildirim", settings.haptics) { settings.haptics = it })
         root.addView(switch("Köşede el iskeleti + FPS", settings.showPreview) { settings.showPreview = it })
         root.addView(switch("GPU hızlandırma (yeniden başlatınca)", settings.gpu) { settings.gpu = it })
