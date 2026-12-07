@@ -110,7 +110,8 @@ class YdotoolMouse(BaseMouse):
     (veya `sudo ydotoold &`). Kullanici /dev/uinput erisimine sahip olmali."""
     name = "ydotool"
     _codes = {"left": 0x00, "right": 0x01, "middle": 0x02}
-    _keys = {"alt": 56, "f4": 62, "ctrl": 29, "shift": 42, "tab": 15, "super": 125}
+    _keys = {"alt": 56, "f4": 62, "ctrl": 29, "shift": 42, "tab": 15, "super": 125, "cmd": 125,
+             "print_screen": 99, "3": 4}
 
     def __init__(self):
         super().__init__()

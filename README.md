@@ -10,6 +10,16 @@ Kamerayla el hareketlerinden cihaz kontrolü. Tek proje, üç platform:
 
 Görüntüler cihazda işlenir (Google MediaPipe Hand Landmarker); hiçbir yere gönderilmez.
 
+## Göz kontrolü (Windows / Linux, 1.6)
+
+| Göz | İşlem |
+|---|---|
+| Sağ gözü kırp | Sonraki sekme (Ctrl+Tab) |
+| Sol gözü kırp | Önceki sekme (Ctrl+Shift+Tab) |
+| İki gözü ~0.7 sn kapalı tut | Ekran görüntüsü (Win+PrtSc → Resimler\Ekran Görüntüleri) |
+
+Normal göz kırpma sayılmaz. `E` aç/kapa, `X` sağ/sol ters algılanıyorsa çevirir, `--no-eyes` tamamen kapatır.
+
 ## Masaüstü hareketleri
 
 | Hareket | İşlem |

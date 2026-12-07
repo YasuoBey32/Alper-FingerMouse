@@ -18,12 +18,16 @@ import mediapipe as mp
 
 from .backends import create_mouse, session_type
 from .controller import GestureController
+from .eyes import EyeController
 
 BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 MODEL = BASE / "hand_landmarker.task"
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
              "hand_landmarker/float16/1/hand_landmarker.task")
-WINDOW = "Alper FingerMouse X  |  ESC cikis  SPACE duraklat  C kalibre  M fare  H yardim"
+FACE_MODEL = BASE / "face_landmarker.task"
+FACE_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/"
+            "face_landmarker/float16/1/face_landmarker.task")
+WINDOW = "Alper FingerMouse X  |  ESC cikis  SPACE duraklat  C kalibre  E goz  X goz ters  M fare  H yardim"
 CAL_FILE = BASE / "kalibrasyon.json"
 CONNECTIONS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10),
                (10, 11), (11, 12), (9, 13), (13, 14), (14, 15), (15, 16), (13, 17), (17, 18),
@@ -37,17 +41,24 @@ HELP = [
     "V yap, eli asagi/yukari indir: kaydir (tuttukca devam)",
     "Bas parmak yukari 1 sn: duraklat/devam",
     "Yumruk / el yok: birak",
+    "GOZ: sag goz kirp = sonraki sekme, sol = onceki",
+    "GOZ: iki gozu 0.7 sn kapa = ekran goruntusu (E ac/kapa)",
 ]
 
 
-def download_model():
-    if MODEL.exists() and MODEL.stat().st_size > 1_000_000:
-        return
-    print("Ilk acilis: el takip modeli indiriliyor...")
-    tmp = MODEL.with_suffix(".part")
-    with urlopen(MODEL_URL, timeout=60) as r, tmp.open("wb") as f:
-        f.write(r.read())
-    tmp.replace(MODEL)
+def download_model(path=MODEL, url=MODEL_URL, what="el takip"):
+    if path.exists() and path.stat().st_size > 1_000_000:
+        return True
+    print(f"Ilk acilis: {what} modeli indiriliyor...")
+    try:
+        tmp = path.with_suffix(".part")
+        with urlopen(url, timeout=60) as r, tmp.open("wb") as f:
+            f.write(r.read())
+        tmp.replace(path)
+        return True
+    except Exception as exc:
+        print(f"{what} modeli indirilemedi: {exc}")
+        return False
 
 
 def open_camera(index: int):
@@ -103,8 +114,14 @@ class LatestFrame:
         self.cam.release()
 
 
-def draw(frame, lm, ctl, fps, mouse_on, show_help, backend):
+def draw(frame, lm, ctl, fps, mouse_on, show_help, backend, eyes=None):
     h, w = frame.shape[:2]
+    if eyes is not None:
+        txt = ("GOZ: " + eyes.label) if eyes.enabled else "GOZ: KAPALI (E)"
+        cv2.putText(frame, txt, (w - 260, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 220, 120), 1)
+        if eyes.last_action and time.perf_counter() - eyes.last_action_t < 1.2:
+            cv2.putText(frame, eyes.last_action, (w // 2 - 110, h // 2 - 40),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255), 3)
     if lm:
         pts = [(int(x * w), int(y * h)) for x, y in lm]
         for a, b in CONNECTIONS:
@@ -147,6 +164,8 @@ def main(argv=None):
     ap.add_argument("--smoothing", type=float, default=0.35)
     ap.add_argument("--single-click", action="store_true", help="kisa pinch tek tik olsun (varsayilan: cift tik = ac)")
     ap.add_argument("--no-window", action="store_true", help="kamera penceresi gosterme")
+    ap.add_argument("--no-eyes", action="store_true", help="goz kontrolunu kapat")
+    ap.add_argument("--swap-eyes", action="store_true", help="sag/sol goz ters algilaniyorsa")
     args = ap.parse_args(argv)
 
     real_mouse = create_mouse(args.backend)
@@ -156,9 +175,22 @@ def main(argv=None):
     opts = mp.tasks.vision.HandLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO, num_hands=1,
-        min_hand_detection_confidence=0.5, min_hand_presence_confidence=0.5,
-        min_tracking_confidence=0.5)
+        min_hand_detection_confidence=0.6, min_hand_presence_confidence=0.6,
+        min_tracking_confidence=0.6)
     landmarker = mp.tasks.vision.HandLandmarker.create_from_options(opts)
+
+    face = None
+    if not args.no_eyes and download_model(FACE_MODEL, FACE_URL, "yuz/goz"):
+        try:
+            fopts = mp.tasks.vision.FaceLandmarkerOptions(
+                base_options=mp.tasks.BaseOptions(model_asset_path=str(FACE_MODEL)),
+                running_mode=mp.tasks.vision.RunningMode.VIDEO, num_faces=1,
+                output_face_blendshapes=True,
+                min_face_detection_confidence=0.5, min_face_presence_confidence=0.5,
+                min_tracking_confidence=0.5)
+            face = mp.tasks.vision.FaceLandmarker.create_from_options(fopts)
+        except Exception as exc:
+            print("Goz kontrolu acilamadi:", exc)
 
     cam = LatestFrame(open_camera(args.camera))
     mouse_on = True
@@ -169,6 +201,8 @@ def main(argv=None):
             ctl.area = [float(v) for v in area]
     except Exception:
         pass
+    eyes = EyeController(real_mouse, swap=args.swap_eyes) if face is not None else None
+    frame_no = 0
     was_cal = False
     show_help = True
     seq, fps, t_prev, t0 = 0, 0.0, time.perf_counter(), time.perf_counter()
@@ -177,9 +211,20 @@ def main(argv=None):
             seq, frame = cam.read(seq)
             if frame is None:
                 continue
+            ts = int((time.perf_counter() - t0) * 1000)
+            frame_no += 1
+            # Goz: her 2. karede, aynalanmamis kucuk goruntuden (sol/sag kisinin kendi gozu)
+            if eyes is not None and eyes.enabled and frame_no % 2 == 0 and not ctl.paused:
+                small = cv2.cvtColor(cv2.resize(frame, (320, 240)), cv2.COLOR_BGR2RGB)
+                fr = face.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=small), ts)
+                if fr.face_blendshapes:
+                    bs = {c.category_name: c.score for c in fr.face_blendshapes[0]}
+                    eyes.mouse = real_mouse if mouse_on else NullMouse(real_mouse)
+                    eyes.update(bs.get("eyeBlinkLeft", 0.0), bs.get("eyeBlinkRight", 0.0))
+                else:
+                    eyes.update(None, None)
             frame = cv2.flip(frame, 1)
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            ts = int((time.perf_counter() - t0) * 1000)
             res = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
             lm = [(p.x, p.y) for p in res.hand_landmarks[0]] if res.hand_landmarks else None
             ctl.mouse = real_mouse if mouse_on else NullMouse(real_mouse)
@@ -195,7 +240,7 @@ def main(argv=None):
             t_prev = now
             if args.no_window:
                 continue
-            draw(frame, lm, ctl, fps, mouse_on, show_help, real_mouse.name)
+            draw(frame, lm, ctl, fps, mouse_on, show_help, real_mouse.name, eyes)
             cv2.imshow(WINDOW, frame)
             key = cv2.waitKey(1) & 0xFF
             if key == 27:
@@ -208,6 +253,10 @@ def main(argv=None):
                 ctl.release()
             elif key in (ord("c"), ord("C")):
                 ctl.start_calibration()
+            elif key in (ord("e"), ord("E")) and eyes is not None:
+                eyes.enabled = not eyes.enabled
+            elif key in (ord("x"), ord("X")) and eyes is not None:
+                eyes.swap = not eyes.swap
             elif key in (ord("h"), ord("H")):
                 show_help = not show_help
     except KeyboardInterrupt:

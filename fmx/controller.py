@@ -137,7 +137,10 @@ class GestureController:
 
     def _track(self, lm, dt):
         """Imlec hedefi: isaret parmagi kok eklemi (pinch'te kaymaz)."""
-        x, y = xy(lm[5])
+        # Isaret kok eklemi + orta kok + bilek agirlikli: parmak oynayinca/pinch'te titremez
+        a, b, c = xy(lm[5]), xy(lm[9]), xy(lm[0])
+        x = 0.55 * a[0] + 0.30 * b[0] + 0.15 * c[0]
+        y = 0.55 * a[1] + 0.30 * b[1] + 0.15 * c[1] - 0.15 * (c[1] - a[1])
         x, y = self.fx(x, dt), self.fy(y, dt)
         # El kameranin alt kenarina inince kaybolur; bu yuzden dikey alan yukari kaydirildi:
         # kamerada y 0.10..0.60 -> ekranin tamami (gorev cubugu dahil), el kadrajdan cikmadan.
@@ -147,7 +150,8 @@ class GestureController:
         return 2 + fx * (self.mouse.width - 4), 2 + fy * (self.mouse.height - 4)
 
     def _move(self, tx, ty):
-        if self.cursor is None or hypot(tx - self.cursor[0], ty - self.cursor[1]) >= 1.5:
+        # Olu bolge: kucuk titremeleri yut (el dururken imlec sabit kalir)
+        if self.cursor is None or hypot(tx - self.cursor[0], ty - self.cursor[1]) >= 3.0:
             self.cursor = (tx, ty)
             self.mouse.move(tx, ty)
 
@@ -166,7 +170,9 @@ class GestureController:
         self.label = classify(lm)
 
         if self.cal_until is not None:
-            self.cal_pts.append(xy(lm[5]))
+            a, b, c = xy(lm[5]), xy(lm[9]), xy(lm[0])
+            self.cal_pts.append((0.55 * a[0] + 0.30 * b[0] + 0.15 * c[0],
+                                 0.55 * a[1] + 0.30 * b[1] + 0.15 * c[1] - 0.15 * (c[1] - a[1])))
             if now >= self.cal_until:
                 self.cal_until = None
                 if len(self.cal_pts) > 20:
