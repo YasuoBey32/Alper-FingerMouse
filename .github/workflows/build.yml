@@ -59,7 +59,7 @@ jobs:
       - run: pyinstaller --noconfirm --onedir --name AlperFingerMouseX --collect-all mediapipe --collect-all cv2 fingermouse_x.py
       - name: Modelleri pakete koy (ilk acilista indirme olmasin)
         run: |
-          Copy-Item hand_landmarker.task dist/AlperFingerMouseX/
+          Invoke-WebRequest https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -OutFile dist/AlperFingerMouseX/hand_landmarker.task
           Invoke-WebRequest https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task -OutFile dist/AlperFingerMouseX/face_landmarker.task
       - run: Compress-Archive -Path dist/AlperFingerMouseX -DestinationPath AlperFingerMouseX-windows.zip
       - uses: actions/upload-artifact@v4
