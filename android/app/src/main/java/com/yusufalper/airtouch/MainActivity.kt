@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity() {
             "🤟  Üç parmak 0.7 sn" to "Ana ekran",
             "🤙  Sadece serçe parmak 0.7 sn" to "Son uygulamalar",
             "🤘  İşaret + serçe 0.7 sn" to "Bildirim paneli",
-            "👌  Baş + orta parmak" to "Ekran görüntüsü",
+            "👈  Yumruk + başparmak yana 0.7 sn" to "Ekran görüntüsü",
             "👍  Başparmak yukarı 1 sn" to "Duraklat / devam",
             "✊  Yumruk" to "Bekle (hiçbir şey yapma)",
         )

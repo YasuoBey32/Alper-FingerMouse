@@ -47,6 +47,7 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
         state.pose == Pose.PINKY -> "Son uygulamalar"
         state.pose == Pose.ROCK -> "Bildirimler"
         state.pose == Pose.THUMBS_UP -> "Duraklat"
+        state.pose == Pose.THUMB_SIDE -> "Ekran goruntusu"
         else -> ""
     }
 

@@ -51,7 +51,7 @@ sudo usermod -aG video $USER     # kamera izni (çıkış-giriş yap)
 | 🤟 Üç parmak 0.7 sn | Ana ekran |
 | 🤙 Serçe parmak 0.7 sn | Son uygulamalar |
 | 🤘 İşaret+serçe 0.7 sn | Bildirimler |
-| 👌 Baş+orta | Ekran görüntüsü |
+| 👈 Yumruk + başparmak yana 0.7 sn | Ekran görüntüsü |
 | 👍 Başparmak 1 sn | Duraklat / devam |
 
 ## Geliştirme

@@ -16,7 +16,7 @@ object Lm {
 
 typealias Hand = List<FloatArray> // 21 x [x, y]
 
-enum class Pose { NONE, POINT, PEACE, THREE, OPEN, FIST, THUMBS_UP, PINKY, ROCK, OTHER }
+enum class Pose { NONE, POINT, PEACE, THREE, OPEN, FIST, THUMBS_UP, THUMB_SIDE, PINKY, ROCK, OTHER }
 
 object HandMath {
     fun d(h: Hand, a: Int, b: Int) = hypot(h[a][0] - h[b][0], h[a][1] - h[b][1])
@@ -36,8 +36,16 @@ object HandMath {
             i && !m && !r && p -> Pose.ROCK
             i && !m && !r && !p -> Pose.POINT
             !i && !m && !r && p -> Pose.PINKY
-            !i && !m && !r && !p ->
-                if (h[Lm.INDEX_MCP][1] - h[Lm.THUMB_TIP][1] > 0.6f * palm(h)) Pose.THUMBS_UP else Pose.FIST
+            !i && !m && !r && !p -> {
+                // Basparmak acik mi, hangi yone bakiyor? (2 = basparmak kok eklemi)
+                val vx = h[Lm.THUMB_TIP][0] - h[2][0]; val vy = h[Lm.THUMB_TIP][1] - h[2][1]
+                val ext = d(h, Lm.THUMB_TIP, Lm.INDEX_MCP) > 0.75f * palm(h)
+                when {
+                    ext && vy < 0 && -vy > abs(vx) -> Pose.THUMBS_UP
+                    ext && abs(vx) > abs(vy) * 1.2f -> Pose.THUMB_SIDE
+                    else -> Pose.FIST
+                }
+            }
             else -> Pose.OTHER
         }
     }
@@ -162,7 +170,7 @@ class GestureEngine(private val settings: Settings) {
         if (flicked) return EngineState(true, cx, cy, pose, "flick", 0f, false)
 
         // ---- Basili tutma hareketleri (duraklat her zaman calisir) ----
-        val holdable = pose == Pose.THUMBS_UP || (!paused && pose in setOf(Pose.OPEN, Pose.THREE, Pose.PINKY, Pose.ROCK))
+        val holdable = pose == Pose.THUMBS_UP || (!paused && pose in setOf(Pose.OPEN, Pose.THREE, Pose.PINKY, Pose.ROCK, Pose.THUMB_SIDE))
         var progress = 0f
         if (holdable && pinchStart < 0) {
             val ax = h[Lm.MIDDLE_MCP][0]; val ay = h[Lm.MIDDLE_MCP][1]
@@ -180,6 +188,7 @@ class GestureEngine(private val settings: Settings) {
                     Pose.THREE -> out += Act.Global(HOME)
                     Pose.PINKY -> out += Act.Global(RECENTS)
                     Pose.ROCK -> out += Act.Global(NOTIFICATIONS)
+                    Pose.THUMB_SIDE -> out += Act.Screenshot
                     else -> {}
                 }
                 progress = 0f
@@ -199,10 +208,8 @@ class GestureEngine(private val settings: Settings) {
         val freeze = pinchStart >= 0 && t - pinchStart < 100
         if (!freeze && (pose == Pose.POINT || pinchL || pose == Pose.OTHER)) { cx = tx; cy = ty }
 
-        // ---- Bas + orta: ekran goruntusu ----
-        if (pinchR && !rightFired && t - lastGlobal > COOLDOWN_MS) {
-            rightFired = true; lastGlobal = t; out += Act.Screenshot
-        } else if (!pinchR) rightFired = false
+        // Bas + orta artik bos (ekran goruntusu yan basparmaga tasindi)
+        if (!pinchR) rightFired = false
 
         // ---- Bas + isaret: dokun / uzun bas / surukle ----
         if (pinchL) {
