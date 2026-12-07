@@ -34,11 +34,13 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
         state.mode == "drag" -> Color.rgb(255, 80, 80)
         state.mode == "scroll" -> Color.rgb(80, 170, 255)
         state.mode == "hold" -> Color.rgb(200, 120, 255)
+        state.mode == "calib" -> Color.rgb(255, 230, 0)
         else -> Color.rgb(0, 229, 160)
     }
 
     fun label(): String = when {
         state.paused -> "Duraklatildi"
+        state.text.isNotEmpty() -> state.text
         state.mode == "drag" -> "Surukle"
         state.mode == "scroll" && state.progress > 0.2f -> "Geri"
         state.mode == "scroll" -> "Kaydir"
@@ -57,7 +59,7 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
         if (state.hand || state.paused) {
             val x = state.x * w; val y = state.y * h
             val col = color()
-            val r = (if (state.mode == "pinch" || state.mode == "drag") 10 else 14) * dp
+            val r = (if (state.mode == "calib") 22 else if (state.mode == "pinch" || state.mode == "drag") 10 else 14) * dp
             fill.color = Color.argb(90, Color.red(col), Color.green(col), Color.blue(col))
             ring.color = col
             c.drawCircle(x, y, r, fill)
@@ -69,7 +71,7 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
                 c.drawArc(oval, -90f, 360f * state.progress, false, prog)
             }
             val l = label()
-            if (l.isNotEmpty() && (state.progress > 0.05f || state.mode == "drag" || state.mode == "scroll" || state.paused))
+            if (l.isNotEmpty() && (state.progress > 0.05f || state.mode == "drag" || state.mode == "scroll" || state.paused || state.text.isNotEmpty()))
                 c.drawText(l, x, y - r - 14 * dp, big)
         }
         // Kose HUD: el iskeleti + FPS

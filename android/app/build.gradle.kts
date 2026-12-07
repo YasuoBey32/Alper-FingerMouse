@@ -11,8 +11,8 @@ android {
         applicationId = "com.yusufalper.airtouch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.6.0"
     }
 
     signingConfigs {
@@ -68,4 +68,15 @@ val fetchModel by tasks.registering {
         }
     }
 }
-tasks.named("preBuild") { dependsOn(fetchModel) }
+val fetchFaceModel by tasks.registering {
+    val out = file("src/main/assets/face_landmarker.task")
+    outputs.file(out)
+    doLast {
+        if (!out.exists() || out.length() < 1_000_000) {
+            out.parentFile.mkdirs()
+            uri("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task")
+                .toURL().openStream().use { input -> out.outputStream().use { input.copyTo(it) } }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchModel, fetchFaceModel) }

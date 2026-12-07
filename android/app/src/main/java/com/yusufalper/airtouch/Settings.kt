@@ -32,6 +32,21 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("flickInv", false)
         set(v) = p.edit().putBoolean("flickInv", v).apply()
 
+    /** Sadece gozle kontrol (el yerine yuz/goz takibi). */
+    var eyeMode: Boolean
+        get() = p.getBoolean("eyeMode", false)
+        set(v) = p.edit().putBoolean("eyeMode", v).apply()
+
+    /** Goz bebeginin (iris) bas yonune gore agirligi: buyudukce sadece gozle daha cok oynar. */
+    var irisWeight: Float
+        get() = p.getFloat("iris", 1.5f)
+        set(v) = p.edit().putFloat("iris", v).apply()
+
+    /** Goz imleci olu bolgesi (ekran orani): buyudukce daha sabit, daha az hassas. */
+    var eyeDeadzone: Float
+        get() = p.getFloat("eyeDead", 0.012f)
+        set(v) = p.edit().putFloat("eyeDead", v).apply()
+
     var gpu: Boolean
         get() = p.getBoolean("gpu", true)
         set(v) = p.edit().putBoolean("gpu", v).apply()

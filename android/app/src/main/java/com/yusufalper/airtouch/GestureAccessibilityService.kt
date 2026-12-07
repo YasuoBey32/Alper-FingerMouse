@@ -97,6 +97,7 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
                 if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
                 buzz(40)
             }
+            is Act.Haptic -> buzz(act.ms)
             is Act.PauseToggled -> {
                 buzz(60)
                 overlay?.apply {

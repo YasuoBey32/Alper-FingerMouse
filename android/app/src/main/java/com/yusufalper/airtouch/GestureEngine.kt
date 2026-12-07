@@ -89,6 +89,7 @@ sealed class Act {
     data class Global(val action: Int) : Act()
     object Screenshot : Act()
     object PauseToggled : Act()
+    data class Haptic(val ms: Long) : Act()
 }
 
 data class EngineState(
@@ -98,6 +99,7 @@ data class EngineState(
     val mode: String = "idle",
     val progress: Float = 0f,   // basili tutma hareketleri icin 0..1
     val paused: Boolean = false,
+    val text: String = "",      // goz modu: imlec ustu yazi (bossa poz etiketi)
 )
 
 /** Poz titremesini suzer: ayni poz art arda N kare gorulmeden kabul edilmez. */

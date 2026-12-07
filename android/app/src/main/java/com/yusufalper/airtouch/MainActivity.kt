@@ -121,6 +121,27 @@ class MainActivity : AppCompatActivity() {
         )
         for ((g, a) in guide) root.addView(row(g, a))
 
+        root.addView(header("👁  Göz modu (sadece gözle)"))
+        root.addView(switch("Sadece gözle kontrol et (el yerine)", settings.eyeMode) {
+            settings.eyeMode = it
+            if (AirBus.running) { CameraService.stop(this); status.postDelayed({ CameraService.start(this) }, 700) }
+        })
+        val eyeGuide = listOf(
+            "🎯  Başlarken 6 noktaya sırayla bak" to "Kalibrasyon (her açılışta, ~10 sn)",
+            "👀  Başını/gözünü çevir" to "İmleci oynat",
+            "😌  İki gözü bilerek kırp (~0.3-1 sn)" to "Dokun / aç",
+            "😴  İki gözü 2 sn kapalı tut" to "Geri",
+            "😉  Tek gözü kırp" to "Sürüklemeyi başlat / bırak",
+            "⬇️  İmleci alt / üst kenarda tut" to "Aşağı / yukarı kaydır",
+        )
+        for ((g, a2) in eyeGuide) root.addView(row(g, a2))
+        root.addView(slider("Göz bebeği etkisi (az = baş, çok = göz)", ((settings.irisWeight - 0.3f) / 3.0f * 100).toInt()) {
+            settings.irisWeight = 0.3f + it / 100f * 3.0f
+        })
+        root.addView(slider("Göz imleci sabitliği", ((settings.eyeDeadzone - 0.004f) / 0.03f * 100).toInt()) {
+            settings.eyeDeadzone = 0.004f + it / 100f * 0.03f
+        })
+
         root.addView(header("Ayarlar"))
         root.addView(slider("İmleç hassasiyeti", ((settings.margin - 0.05f) / 0.30f * 100).toInt()) {
             settings.margin = 0.05f + it / 100f * 0.30f

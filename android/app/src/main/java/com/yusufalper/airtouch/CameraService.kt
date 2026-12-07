@@ -34,6 +34,7 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -50,6 +51,9 @@ class CameraService : LifecycleService() {
     private lateinit var executor: ExecutorService
     private var landmarker: HandLandmarker? = null
     private lateinit var engine: GestureEngine
+    private lateinit var eyeEngine: EyeEngine
+    private var face: FaceLandmarker? = null
+    private var eyeMode = false
     private var provider: ProcessCameraProvider? = null
     private var lastFrameT = 0L
 
@@ -57,6 +61,7 @@ class CameraService : LifecycleService() {
         super.onCreate()
         executor = Executors.newSingleThreadExecutor()
         engine = GestureEngine(Settings(this))
+        eyeEngine = EyeEngine(Settings(this))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -71,7 +76,7 @@ class CameraService : LifecycleService() {
             AirBus.error("Kamera servisi baslatilamadi: ${e.message}")
             stopSelf(); return START_NOT_STICKY
         }
-        if (landmarker == null) setup()
+        if (landmarker == null && face == null) setup()
         return START_NOT_STICKY
     }
 
@@ -84,7 +89,8 @@ class CameraService : LifecycleService() {
         return NotificationCompat.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_hand)
             .setContentTitle("Alper AirTouch aktif")
-            .setContentText("El hareketleri izleniyor. Basparmak yukari 1 sn: duraklat")
+            .setContentText(if (Settings(this).eyeMode) "Goz modu: iki goz kirp = ac, 2 sn kapa = geri, tek goz = surukle"
+                else "El hareketleri izleniyor. Basparmak yukari 1 sn: duraklat")
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(0, "Durdur", stop)
@@ -105,6 +111,21 @@ class CameraService : LifecycleService() {
         return HandLandmarker.createFromOptions(this, opts)
     }
 
+    private fun createFace(gpu: Boolean): FaceLandmarker {
+        val base = BaseOptions.builder().setModelAssetPath("face_landmarker.task")
+            .setDelegate(if (gpu) Delegate.GPU else Delegate.CPU).build()
+        val opts = FaceLandmarker.FaceLandmarkerOptions.builder()
+            .setBaseOptions(base)
+            .setRunningMode(RunningMode.VIDEO)
+            .setNumFaces(1)
+            .setOutputFaceBlendshapes(true)
+            .setMinFaceDetectionConfidence(0.6f)
+            .setMinFacePresenceConfidence(0.6f)
+            .setMinTrackingConfidence(0.6f)
+            .build()
+        return FaceLandmarker.createFromOptions(this, opts)
+    }
+
     /** On kameranin destekledigi, ust siniri 30 olan en yuksek alt sinirli FPS araligi (karanlikta FPS dusmesin). */
     private fun frontFpsRange(): Range<Int>? = try {
         val cm = getSystemService(CameraManager::class.java)
@@ -119,6 +140,16 @@ class CameraService : LifecycleService() {
     private fun setup() {
         executor.execute {
             val s = Settings(this)
+            eyeMode = s.eyeMode
+            if (eyeMode) {
+                face = try { createFace(s.gpu) } catch (e: Exception) {
+                    try { createFace(false) } catch (e2: Exception) {
+                        AirBus.error("Goz modeli yuklenemedi: ${e2.message}"); null
+                    }
+                }
+                eyeEngine.recalibrate()
+                return@execute
+            }
             landmarker = try { createLandmarker(s.gpu) } catch (e: Exception) {
                 try { createLandmarker(false) } catch (e2: Exception) {
                     AirBus.error("Model yuklenemedi: ${e2.message}"); null
@@ -153,7 +184,36 @@ class CameraService : LifecycleService() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun analyzeEyes(img: ImageProxy, fl: FaceLandmarker) {
+        try {
+            val bmp = img.toBitmap()
+            val m = Matrix().apply {
+                postRotate(img.imageInfo.rotationDegrees.toFloat())
+                postScale(-1f, 1f) // ayna: basini saga cevirince imlec saga
+            }
+            val frame = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, false)
+            val t = SystemClock.uptimeMillis()
+            val res = fl.detectForVideo(BitmapImageBuilder(frame).build(), t)
+            val pts: List<FloatArray>? = res.faceLandmarks().firstOrNull()?.map { floatArrayOf(it.x(), it.y()) }
+            var ba = 0f; var bb = 0f
+            res.faceBlendshapes().orElse(null)?.firstOrNull()?.forEach {
+                when (it.categoryName()) { "eyeBlinkLeft" -> ba = it.score(); "eyeBlinkRight" -> bb = it.score() }
+            }
+            val acts = ArrayList<Act>()
+            val st = eyeEngine.update(pts, ba, bb, t, acts)
+            if (lastFrameT > 0) AirBus.fps = 0.9f * AirBus.fps + 0.1f * (1000f / maxOf(1L, t - lastFrameT))
+            lastFrameT = t
+            AirBus.publish(st, null, acts)
+        } catch (e: Exception) {
+            AirBus.error("Kare islenemedi: ${e.message}")
+        } finally {
+            img.close()
+        }
+    }
+
     private fun analyze(img: ImageProxy) {
+        val fl = face
+        if (eyeMode) { if (fl == null) img.close() else analyzeEyes(img, fl); return }
         val lm = landmarker
         if (lm == null) { img.close(); return }
         try {
@@ -178,12 +238,12 @@ class CameraService : LifecycleService() {
         }
     }
 
-    fun togglePause() = engine.setPaused(!engine.isPaused())
+    fun togglePause() = if (eyeMode) eyeEngine.setPaused(!eyeEngine.isPaused()) else engine.setPaused(!engine.isPaused())
 
     override fun onDestroy() {
         provider?.unbindAll()
         AirBus.setRunning(false)
-        executor.execute { landmarker?.close(); landmarker = null }
+        executor.execute { landmarker?.close(); landmarker = null; face?.close(); face = null }
         executor.shutdown()
         super.onDestroy()
     }
