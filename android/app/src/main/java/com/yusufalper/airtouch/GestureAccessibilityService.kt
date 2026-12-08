@@ -5,6 +5,8 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Point
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -13,7 +15,7 @@ import android.view.accessibility.AccessibilityEvent
 import kotlin.math.max
 import kotlin.math.min
 
-/** Hareketleri gercek dokunmaya ceviren servis. Ekran icerigini okumaz. */
+/** Hareketleri gercek dokunmaya ceviren servis. Goz modu miknatisi icin sadece tiklanabilir ogelerin konumunu okur (metin okumaz, hicbir yere gondermez). */
 class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
 
     companion object { @Volatile var instance: GestureAccessibilityService? = null }
@@ -81,12 +83,54 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
     override fun onState(s: EngineState, hand: Hand?) {
         val o = overlay ?: return
         o.state = s; o.hand = hand
+        // Goz modu miknatisi: bakilan yerin yakinindaki tiklanabilir hedefi vurgula (saniyede ~6 kez)
+        if (settings.eyeMode && settings.eyeSnap && (s.mode == "move" || s.mode == "pinch")) {
+            val now = System.currentTimeMillis()
+            if (now - snapAt > 160) { snapAt = now; val (px, py) = px(s.x, s.y); o.snap = findTarget(px, py) }
+        } else o.snap = null
         o.invalidate()
+    }
+
+    private var snapAt = 0L
+
+    /** (px,py) noktasini iceren en kucuk tiklanabilir oge, yoksa 56dp icindeki en yakin oge. */
+    private fun findTarget(px: Float, py: Float): Rect? {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        val scr = screen(); val maxArea = scr.x.toLong() * scr.y / 4
+        val radius = 56 * resources.displayMetrics.density
+        var inside: Rect? = null; var insideArea = Long.MAX_VALUE
+        var near: Rect? = null; var nearD = radius
+        val stack = ArrayDeque<AccessibilityNodeInfo>(); stack.addLast(root)
+        var n = 0
+        while (stack.isNotEmpty() && n < 600) {
+            val node = stack.removeLast(); n++
+            if (!node.isVisibleToUser) continue
+            if (node.isClickable || node.isLongClickable || node.isCheckable || node.isEditable) {
+                val r = Rect(); node.getBoundsInScreen(r)
+                val area = r.width().toLong() * r.height()
+                if (area in 1 until maxArea) {
+                    if (r.contains(px.toInt(), py.toInt())) { if (area < insideArea) { inside = r; insideArea = area } }
+                    else {
+                        val dx = max(0f, max(r.left - px, px - r.right)); val dy = max(0f, max(r.top - py, py - r.bottom))
+                        val d = kotlin.math.hypot(dx, dy)
+                        if (d < nearD) { nearD = d; near = r }
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
+        }
+        return inside ?: near
     }
 
     override fun onActions(a: List<Act>) {
         for (act in a) when (act) {
-            is Act.Tap -> tap(act.x, act.y)
+            is Act.Tap -> {
+                val (px, py) = px(act.x, act.y)
+                val r = if (settings.eyeMode && settings.eyeSnap) findTarget(px, py) else null
+                val sc = screen()
+                val useCenter = r != null && (!r.contains(px.toInt(), py.toInt()) || r.width() * r.height() < sc.x * sc.y / 12)
+                if (useCenter && r != null) tapPx(r.exactCenterX(), r.exactCenterY()) else tap(act.x, act.y)
+            }
             is Act.Stroke -> stroke(act.pts)
             is Act.DragStart -> dragStart(act.x, act.y)
             is Act.DragMove -> { dragTarget = px(act.x, act.y); pumpDrag() }
@@ -120,6 +164,11 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
             .addStroke(GestureDescription.StrokeDescription(path, 0, max(1L, min(durationMs, GestureDescription.getMaxGestureDuration() - 1))))
             .build()
         dispatchGesture(d, null, null)
+    }
+
+    private fun tapPx(px: Float, py: Float) {
+        dispatch(Path().apply { moveTo(px, py) }, 40)
+        buzz(12)
     }
 
     private fun tap(x: Float, y: Float) {

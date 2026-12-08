@@ -134,7 +134,8 @@ class MainActivity : AppCompatActivity() {
             else Toast.makeText(this, "Göz modunu açıp başlatınca kalibrasyon ekranı gelecek", Toast.LENGTH_LONG).show()
         })
         val eyeGuide = listOf(
-            "🎯  İlk açılışta 9 noktaya sadece gözünle bak" to "Kalibrasyon (kaydedilir, sonra 1 nokta merkezleme)",
+            "🎯  9 noktaya gözünle bak, sonra ortaya bakıp başını çevir" to "Kalibrasyon (kaydedilir, sonra 1 nokta merkezleme)",
+            "🧲  Yeşil çerçeve" to "Tıklama o simgeye yapışır",
             "👀  Bir yere bak" to "İmleç oraya gider",
             "😉  Sağ gözü kısa kırp" to "Tıkla / aç",
             "😉  Sağ gözü uzun kapalı tut (0.7 sn)" to "Sürükle: sol gözle taşı, sağ gözü açınca bırak",
@@ -145,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         )
         for ((g, a2) in eyeGuide) root.addView(row(g, a2))
         root.addView(switch("Sağ / sol gözü ters çevir", settings.eyeSwap) { settings.eyeSwap = it })
+        root.addView(switch("Mıknatıs: tıklamayı en yakın simgeye yapıştır", settings.eyeSnap) { settings.eyeSnap = it })
         root.addView(switch("Kenara bakınca kaydır", settings.eyeEdgeScroll) { settings.eyeEdgeScroll = it })
         root.addView(slider("Göz imleci sabitliği", ((settings.eyeDeadzone - 0.004f) / 0.03f * 100).toInt()) {
             settings.eyeDeadzone = 0.004f + it / 100f * 0.03f

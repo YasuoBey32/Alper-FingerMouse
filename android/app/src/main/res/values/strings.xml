@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Alper AirTouch</string>
-    <string name="a11y_desc">AirTouch, ön kamerayla elinizi izler ve el hareketlerinizi ekranda dokunma, kaydırma, geri ve ana ekran işlemlerine çevirir. Görüntüler cihazdan çıkmaz, hiçbir yere gönderilmez ve ekran içeriği okunmaz.</string>
+    <string name="a11y_desc">AirTouch, ön kamerayla elinizi izler ve el hareketlerinizi ekranda dokunma, kaydırma, geri ve ana ekran işlemlerine çevirir. Göz modunda tıklamayı en yakın simgeye yapıştırmak için sadece düğmelerin konumuna bakar. Görüntüler ve ekran bilgisi cihazdan çıkmaz, hiçbir yere gönderilmez.</string>
 </resources>

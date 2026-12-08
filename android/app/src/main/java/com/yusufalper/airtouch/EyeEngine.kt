@@ -42,13 +42,17 @@ class EyeEngine(private val settings: Settings) {
             floatArrayOf(0.9f, 0.08f), floatArrayOf(0.9f, 0.5f), floatArrayOf(0.9f, 0.92f),
             floatArrayOf(0.5f, 0.92f), floatArrayOf(0.1f, 0.92f), floatArrayOf(0.1f, 0.5f),
         )
-        val STD_FLOOR = floatArrayOf(0.02f, 0.015f, 0.06f, 0.06f)
+        // ozellikler: iris x, iris y, bas x, bas y, goz kapagi acikligi (asagi bakinca kapak iner)
+        const val NF = 5
+        val STD_FLOOR = floatArrayOf(0.02f, 0.015f, 0.06f, 0.06f, 0.03f)
+        const val SWEEP = 9; const val SWEEP_MS = 5000L
+        fun tgt(pt: Int): FloatArray = if (pt >= SWEEP) PTS[0] else PTS[pt]
         const val RECENTER_HOLD = 1500L
         const val SEL_BOTH = 0; const val SEL_A = 1; const val SEL_B = 2
     }
 
     // ------------------------------------------------------------ model
-    /** Standartlastirilmis 4 ozellik [gx, gy, hx, hy] -> ekran (x, y). */
+    /** Standartlastirilmis 5 ozellik [gx, gy, hx, hy, kapak] -> ekran (x, y). */
     class Model(val mean: FloatArray, val std: FloatArray, val wx: DoubleArray, val wy: DoubleArray, val quad: Boolean) {
         fun phi(f: FloatArray): DoubleArray = basis(f, mean, std, quad)
         fun predict(f: FloatArray): FloatArray {
@@ -88,22 +92,22 @@ class EyeEngine(private val settings: Settings) {
 
     /** samples: her satir [nokta, a_gx, a_gy, b_gx, b_gy, hx, hy] */
     private fun feats(s: FloatArray, sel: Int): FloatArray = when (sel) {
-        SEL_A -> floatArrayOf(s[1], s[2], s[5], s[6])
-        SEL_B -> floatArrayOf(s[3], s[4], s[5], s[6])
-        else -> floatArrayOf((s[1] + s[3]) / 2, (s[2] + s[4]) / 2, s[5], s[6])
+        SEL_A -> floatArrayOf(s[1], s[2], s[5], s[6], s[7])
+        SEL_B -> floatArrayOf(s[3], s[4], s[5], s[6], s[8])
+        else -> floatArrayOf((s[1] + s[3]) / 2, (s[2] + s[4]) / 2, s[5], s[6], (s[7] + s[8]) / 2)
     }
 
     private fun train(rows: List<FloatArray>, sel: Int, quad: Boolean, skipPt: Int = -1): Model? {
         val use = rows.filter { it[0].toInt() != skipPt }
         if (use.size < 12) return null
         val f = use.map { feats(it, sel) }
-        val mean = FloatArray(4) { i -> f.map { it[i] }.average().toFloat() }
+        val mean = FloatArray(NF) { i -> f.map { it[i] }.average().toFloat() }
         // Taban: kalibrasyonda bas neredeyse hic oynamaz; kucuk std sonradan kafa egilince imleci ucururdu
-        val std = FloatArray(4) { i -> max(STD_FLOOR[i], sqrt(f.map { (it[i] - mean[i]) * (it[i] - mean[i]) }.average()).toFloat()) }
+        val std = FloatArray(NF) { i -> max(STD_FLOOR[i], sqrt(f.map { (it[i] - mean[i]) * (it[i] - mean[i]) }.average()).toFloat()) }
         val phi = f.map { basis(it, mean, std, quad) }
         val lam = 0.02 * use.size
-        val wx = ridge(phi, use.map { PTS[it[0].toInt()][0].toDouble() }, lam) ?: return null
-        val wy = ridge(phi, use.map { PTS[it[0].toInt()][1].toDouble() }, lam) ?: return null
+        val wx = ridge(phi, use.map { tgt(it[0].toInt())[0].toDouble() }, lam) ?: return null
+        val wy = ridge(phi, use.map { tgt(it[0].toInt())[1].toDouble() }, lam) ?: return null
         return Model(mean, std, wx, wy, quad)
     }
 
@@ -121,7 +125,7 @@ class EyeEngine(private val settings: Settings) {
     }
 
     // ------------------------------------------------------------ durum
-    private val raw = Array(6) { OneEuro(1.5f, 0.6f) }
+    private val raw = Array(8) { OneEuro(1.5f, 0.6f) }
     private val fx = OneEuro(0.35f, 3f); private val fy = OneEuro(0.35f, 3f)
     private var paused = false
     private var cx = 0.5f; private var cy = 0.5f
@@ -152,7 +156,7 @@ class EyeEngine(private val settings: Settings) {
         val parts = if (s.isEmpty()) emptyList() else s.split(";")
         models = if (parts.size == 3) Array(3) { decode(parts[it]) } else arrayOfNulls(3)
         // 1.7.0 kaydi (std tabani yok) gecersiz: yeniden kalibre et
-        val haveModel = models.all { it != null && it.std[3] >= STD_FLOOR[3] - 1e-6f }
+        val haveModel = models.all { it != null && it.mean.size == NF }
         phase = if (haveModel && !settings.eyeCalNeeded) "center" else "intro"
         phaseT = 0L; attempt = 0; samples.clear(); centerPred.clear(); biasX = 0f; biasY = 0f
     }
@@ -202,6 +206,7 @@ class EyeEngine(private val settings: Settings) {
             val mad = max(1e-3f, d.sorted()[d.size / 2])
             for (k in s.indices) if (d[k] <= 3f * mad) clean += s[k]
         }
+        clean += samples.filter { it[0].toInt() == SWEEP } // bas cevirme ornekleri: bas hareketini telafi etmeyi ogretir
         val eLin = looError(clean, false); val eQuad = looError(clean, true)
         val quad = eQuad < eLin * 0.9f
         val err = min(eLin, eQuad)
@@ -250,9 +255,9 @@ class EyeEngine(private val settings: Settings) {
         val iod = max(0.02f, hypot(f[A_OUT][0] - f[B_OUT][0], f[A_OUT][1] - f[B_OUT][1]))
         val hx = (f[NOSE][0] - (f[A_OUT][0] + f[B_OUT][0]) / 2) / iod
         val hy = (f[NOSE][1] - (f[A_OUT][1] + f[B_OUT][1]) / 2) / iod
-        val rv = floatArrayOf(ga[0], ga[1], gb[0], gb[1], hx, hy)
-        val sm = FloatArray(6) { raw[it].filter(rv[it], t) }
-        val feat = floatArrayOf(0f, sm[0], sm[1], sm[2], sm[3], sm[4], sm[5])
+        val rv = floatArrayOf(ga[0], ga[1], gb[0], gb[1], hx, hy, ea / max(1e-4f, refA), eb / max(1e-4f, refB))
+        val sm = FloatArray(8) { raw[it].filter(rv[it], t) }
+        val feat = floatArrayOf(0f, sm[0], sm[1], sm[2], sm[3], sm[4], sm[5], sm[6], sm[7])
 
         // ---- Kalibrasyon akisi ----
         if (phase != "ready") {
@@ -268,15 +273,23 @@ class EyeEngine(private val settings: Settings) {
                 }
                 "points" -> {
                     val i = (phaseT / PT_MS).toInt()
-                    if (i >= PTS.size) {
+                    if (i >= PTS.size) { phase = "sweep"; phaseT = 0 }
+                    else {
+                        val inPt = phaseT % PT_MS
+                        if (inPt > PT_SKIP && bothOpen) { val s = feat.copyOf(); s[0] = i.toFloat(); samples += s }
+                        return calib("Goz kalibrasyonu", "Noktaya bak  ${i + 1}/${PTS.size}", PTS[i][0], PTS[i][1],
+                            p = inPt.toFloat() / PT_MS, overall = (i + inPt.toFloat() / PT_MS) / (PTS.size + 3), target = true)
+                    }
+                }
+                "sweep" -> {
+                    if (phaseT >= SWEEP_MS) {
                         val ok = finishPoints(); attempt++
                         phase = "result"; phaseT = 0
                         out += Act.Haptic(if (ok) 30 else 80)
                     } else {
-                        val inPt = phaseT % PT_MS
-                        if (inPt > PT_SKIP && bothOpen) { val s = feat.copyOf(); s[0] = i.toFloat(); samples += s }
-                        return calib("Goz kalibrasyonu", "Noktaya bak  ${i + 1}/${PTS.size}", PTS[i][0], PTS[i][1],
-                            p = inPt.toFloat() / PT_MS, overall = (i + inPt.toFloat() / PT_MS) / PTS.size, target = true)
+                        if (phaseT > 500 && bothOpen) { val s = feat.copyOf(); s[0] = SWEEP.toFloat(); samples += s }
+                        return calib("Son adim", "Noktaya bakmaya devam et,\nbasini yavasca saga-sola, yukari-asagi cevir",
+                            p = phaseT.toFloat() / SWEEP_MS, overall = (PTS.size + 3f * phaseT / SWEEP_MS) / (PTS.size + 3), target = true)
                     }
                 }
                 "result" -> {
@@ -385,7 +398,7 @@ class EyeEngine(private val settings: Settings) {
 
 /** [1, z1..z4] (+ gx^2, gy^2, gx*gy) ; z = standartlastirilmis ozellik */
 fun basis(f: FloatArray, mean: FloatArray, std: FloatArray, quad: Boolean): DoubleArray {
-    val z = DoubleArray(4) { ((f[it] - mean[it]) / std[it]).toDouble() }
-    return if (quad) doubleArrayOf(1.0, z[0], z[1], z[2], z[3], z[0] * z[0], z[1] * z[1], z[0] * z[1])
-    else doubleArrayOf(1.0, z[0], z[1], z[2], z[3])
+    val z = DoubleArray(f.size) { ((f[it] - mean[it]) / std[it]).toDouble() }
+    val lin = doubleArrayOf(1.0) + z
+    return if (quad) lin + doubleArrayOf(z[0] * z[0], z[1] * z[1], z[0] * z[1]) else lin
 }

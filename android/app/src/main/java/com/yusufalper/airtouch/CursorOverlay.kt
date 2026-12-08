@@ -14,6 +14,8 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
     var hand: Hand? = null
     var toast: String? = null
     var toastUntil = 0L
+    var snap: android.graphics.Rect? = null
+    private val snapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.argb(230, 0, 229, 160) }
 
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -92,6 +94,12 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         if (state.mode == "calib" || state.mode == "calibmsg") { drawCalibration(c, w, h); return }
+        snap?.let { r ->
+            // Overlay ekranin tamamini kaplar (LAYOUT_NO_LIMITS); ekran koordinatlari ile ayni
+            val loc = IntArray(2); getLocationOnScreen(loc)
+            snapPaint.strokeWidth = 2.5f * dp
+            c.drawRoundRect(r.left - loc[0] - 4 * dp, r.top - loc[1] - 4 * dp, r.right - loc[0] + 4 * dp, r.bottom - loc[1] + 4 * dp, 14 * dp, 14 * dp, snapPaint)
+        }
         if (state.hand || state.paused) {
             val x = state.x * w; val y = state.y * h
             val col = color()
