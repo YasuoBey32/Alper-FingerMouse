@@ -151,7 +151,8 @@ class EyeEngine(private val settings: Settings) {
         val s = settings.eyeCal
         val parts = if (s.isEmpty()) emptyList() else s.split(";")
         models = if (parts.size == 3) Array(3) { decode(parts[it]) } else arrayOfNulls(3)
-        val haveModel = models.all { it != null }
+        // 1.7.0 kaydi (std tabani yok) gecersiz: yeniden kalibre et
+        val haveModel = models.all { it != null && it.std[3] >= STD_FLOOR[3] - 1e-6f }
         phase = if (haveModel && !settings.eyeCalNeeded) "center" else "intro"
         phaseT = 0L; attempt = 0; samples.clear(); centerPred.clear(); biasX = 0f; biasY = 0f
     }
