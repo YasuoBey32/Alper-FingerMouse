@@ -30,6 +30,7 @@ Normal göz kırpma sayılmaz. `E` aç/kapa, `X` sağ/sol ters algılanıyorsa �
 | 👌 Baş+orta birleştir | Sağ tık |
 | ✌️ V + eli yukarı/aşağı | Kaydır |
 | 👍 Başparmak yukarı 1 sn | Duraklat / devam |
+| 🖕 Sadece orta parmak 0.9 sn | AirTouch'ı kapat |
 | ✊ Yumruk / el yok | Bırak |
 
 Tuşlar (kamera penceresinde): `ESC` çıkış, `SPACE` duraklat, `M` fareyi aç/kapat, `H` yardım. Seçenekler: `--camera 1`, `--backend pynput|ydotool|dry`, `--no-window`.

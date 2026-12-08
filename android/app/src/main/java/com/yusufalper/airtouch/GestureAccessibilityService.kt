@@ -98,6 +98,7 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
                 buzz(40)
             }
             is Act.Haptic -> buzz(act.ms)
+            is Act.StopApp -> { buzz(60); CameraService.stop(this) }
             is Act.PauseToggled -> {
                 buzz(60)
                 overlay?.apply {

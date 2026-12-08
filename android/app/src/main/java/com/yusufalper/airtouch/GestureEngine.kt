@@ -16,7 +16,7 @@ object Lm {
 
 typealias Hand = List<FloatArray> // 21 x [x, y]
 
-enum class Pose { NONE, POINT, PEACE, THREE, OPEN, FIST, THUMBS_UP, THUMB_SIDE, PINKY, ROCK, OTHER }
+enum class Pose { NONE, POINT, PEACE, THREE, OPEN, FIST, THUMBS_UP, THUMB_SIDE, PINKY, ROCK, MIDDLE, OTHER }
 
 object HandMath {
     fun d(h: Hand, a: Int, b: Int) = hypot(h[a][0] - h[b][0], h[a][1] - h[b][1])
@@ -38,6 +38,7 @@ object HandMath {
             i && !m && !r && p -> Pose.ROCK
             i && !m && !r && !p -> Pose.POINT
             !i && !m && !r && p -> Pose.PINKY
+            !i && m && !r && !p -> Pose.MIDDLE
             !i && !m && !r && !p -> {
                 // Basparmak acik mi, hangi yone bakiyor? (2 = basparmak kok eklemi)
                 val vx = h[Lm.THUMB_TIP][0] - h[2][0]; val vy = h[Lm.THUMB_TIP][1] - h[2][1]
@@ -90,6 +91,7 @@ sealed class Act {
     object Screenshot : Act()
     object PauseToggled : Act()
     data class Haptic(val ms: Long) : Act()
+    object StopApp : Act()
 }
 
 data class EngineState(
@@ -217,7 +219,7 @@ class GestureEngine(private val settings: Settings) {
         if (flicked) return EngineState(true, cx, cy, pose, "flick", 0f, false)
 
         // ---- Basili tutma hareketleri (duraklat her zaman calisir) ----
-        val holdable = pose == Pose.THUMBS_UP || (!paused && pose in setOf(Pose.PEACE, Pose.THREE, Pose.PINKY, Pose.ROCK, Pose.THUMB_SIDE))
+        val holdable = pose == Pose.THUMBS_UP || pose == Pose.MIDDLE || (!paused && pose in setOf(Pose.PEACE, Pose.THREE, Pose.PINKY, Pose.ROCK, Pose.THUMB_SIDE))
         var progress = 0f
         if (holdable && pinchStart < 0 && !(pose == Pose.PEACE && scrolledThisV)) {
             val ax = h[Lm.MIDDLE_MCP][0]; val ay = h[Lm.MIDDLE_MCP][1]
@@ -236,6 +238,7 @@ class GestureEngine(private val settings: Settings) {
                     Pose.PINKY -> out += Act.Global(RECENTS)
                     Pose.ROCK -> out += Act.Global(NOTIFICATIONS)
                     Pose.THUMB_SIDE -> out += Act.Screenshot
+                    Pose.MIDDLE -> out += Act.StopApp
                     else -> {}
                 }
                 progress = 0f

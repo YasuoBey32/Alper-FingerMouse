@@ -117,6 +117,7 @@ class MainActivity : AppCompatActivity() {
             "🤘  İşaret + serçe 0.9 sn" to "Bildirim paneli",
             "👈  Yumruk + başparmak yana 0.9 sn" to "Ekran görüntüsü",
             "👍  Başparmak yukarı 1 sn" to "Duraklat / devam",
+            "🖕  Sadece orta parmak 0.9 sn" to "AirTouch'ı kapat",
             "✊  Yumruk" to "Bekle (hiçbir şey yapma)",
         )
         for ((g, a) in guide) root.addView(row(g, a))
