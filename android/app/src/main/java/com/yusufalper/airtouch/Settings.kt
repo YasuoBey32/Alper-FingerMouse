@@ -64,8 +64,16 @@ class Settings(ctx: Context) {
 
     /** Imlec kaynagi: "head" (bas donusu, varsayilan) ya da "gaze" (saf goz bakisi, deneysel). */
     var eyeCursor: String
-        get() = p.getString("eyeCursor", "head") ?: "head"
-        set(v) = p.edit().putString("eyeCursor", v).apply()
+        get() = p.getString("eyeCursor2", "gaze") ?: "gaze"
+        set(v) = p.edit().putString("eyeCursor2", v).apply()
+
+    /** Goz modu dikey / yatay hassasiyet (merkez etrafinda genisletme). */
+    var eyeVGain: Float
+        get() = p.getFloat("eyeVGain", 1.15f)
+        set(v) = p.edit().putFloat("eyeVGain", v).apply()
+    var eyeHGain: Float
+        get() = p.getFloat("eyeHGain", 1.05f)
+        set(v) = p.edit().putFloat("eyeHGain", v).apply()
 
     /** Bas modu hassasiyeti (carpan). */
     var eyeHeadGain: Float

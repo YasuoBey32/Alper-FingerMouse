@@ -54,22 +54,30 @@ class EyeEngine(private val settings: Settings) {
 
     // ------------------------------------------------------------ model
     /** Standartlastirilmis 5 ozellik [gx, gy, hx, hy, kapak] -> ekran (x, y). */
-    class Model(val mean: FloatArray, val std: FloatArray, val wx: DoubleArray, val wy: DoubleArray, val quad: Boolean) {
+    class Model(val mean: FloatArray, val std: FloatArray, val wx: DoubleArray, val wy: DoubleArray, val quad: Boolean,
+                var post: FloatArray = floatArrayOf(0f, 1f, 0f, 1f)) {
         fun phi(f: FloatArray): DoubleArray = basis(f, mean, std, quad)
-        fun predict(f: FloatArray): FloatArray {
+        fun predictRaw(f: FloatArray): FloatArray {
             val p = phi(f); var x = 0.0; var y = 0.0
             for (i in p.indices) { x += wx[i] * p[i]; y += wy[i] * p[i] }
             return floatArrayOf(x.toFloat(), y.toFloat())
         }
+        /** post: tahminleri ekranin tamamina yayan dogrusal genisletme (regresyon ortaya cekiyordu). */
+        fun predict(f: FloatArray): FloatArray {
+            val r = predictRaw(f)
+            return floatArrayOf(post[0] + post[1] * r[0], post[2] + post[3] * r[1])
+        }
         fun encode(): String = listOf(
-            mean.joinToString(","), std.joinToString(","), wx.joinToString(","), wy.joinToString(","), if (quad) "1" else "0"
+            mean.joinToString(","), std.joinToString(","), wx.joinToString(","), wy.joinToString(","), if (quad) "1" else "0",
+            post.joinToString(",")
         ).joinToString("/")
     }
 
     private fun decode(s: String): Model? = try {
         val p = s.split("/")
         Model(p[0].split(",").map { it.toFloat() }.toFloatArray(), p[1].split(",").map { it.toFloat() }.toFloatArray(),
-            p[2].split(",").map { it.toDouble() }.toDoubleArray(), p[3].split(",").map { it.toDouble() }.toDoubleArray(), p[4] == "1")
+            p[2].split(",").map { it.toDouble() }.toDoubleArray(), p[3].split(",").map { it.toDouble() }.toDoubleArray(), p[4] == "1",
+            p[5].split(",").map { it.toFloat() }.toFloatArray())
     } catch (e: Exception) { null }
 
     private fun ridge(rows: List<DoubleArray>, v: List<Double>, lambda: Double): DoubleArray? {
@@ -106,7 +114,7 @@ class EyeEngine(private val settings: Settings) {
         // Taban: kalibrasyonda bas neredeyse hic oynamaz; kucuk std sonradan kafa egilince imleci ucururdu
         val std = FloatArray(NF) { i -> max(STD_FLOOR[i], sqrt(f.map { (it[i] - mean[i]) * (it[i] - mean[i]) }.average()).toFloat()) }
         val phi = f.map { basis(it, mean, std, quad) }
-        val lam = 0.02 * use.size
+        val lam = 0.002 * use.size
         val wx = ridge(phi, use.map { tgt(it[0].toInt())[0].toDouble() }, lam) ?: return null
         val wy = ridge(phi, use.map { tgt(it[0].toInt())[1].toDouble() }, lam) ?: return null
         return Model(mean, std, wx, wy, quad)
@@ -157,7 +165,7 @@ class EyeEngine(private val settings: Settings) {
         val parts = if (s.isEmpty()) emptyList() else s.split(";")
         models = if (parts.size == 3) Array(3) { decode(parts[it]) } else arrayOfNulls(3)
         // 1.7.0 kaydi (std tabani yok) gecersiz: yeniden kalibre et
-        val haveModel = models.all { it != null && it.mean.size == NF }
+        val haveModel = models.all { it != null && it.mean.size == NF && it.post.size == 4 }
         phase = if (headMode() || (haveModel && !settings.eyeCalNeeded)) "center" else "intro"
         phaseT = 0L; attempt = 0; samples.clear(); centerPred.clear(); biasX = 0f; biasY = 0f
     }
@@ -203,9 +211,31 @@ class EyeEngine(private val settings: Settings) {
             return floatArrayOf(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
         }
         val m = models[sel] ?: return null
-        val p = m.predict(feats(feat, sel))
+        val p0 = m.predict(feats(feat, sel))
+        val p = floatArrayOf(0.5f + (p0[0] - 0.5f) * settings.eyeHGain, 0.5f + (p0[1] - 0.5f) * settings.eyeVGain)
         rawY = p[1] + biasY
         return floatArrayOf((p[0] + biasX).coerceIn(0f, 1f), (p[1] + biasY).coerceIn(0f, 1f))
+    }
+
+    /** Nokta medyan tahminlerini hedeflere oturt: hedef = a + b * tahmin (her eksen), b 1..2.5 */
+    private fun stretch(m: Model, rows: List<FloatArray>, sel: Int) {
+        val px = ArrayList<Float>(); val py = ArrayList<Float>(); val tx = ArrayList<Float>(); val ty = ArrayList<Float>()
+        for (pt in PTS.indices) {
+            val pr = rows.filter { it[0].toInt() == pt }.map { m.predictRaw(feats(it, sel)) }
+            if (pr.size < 3) continue
+            px += pr.map { it[0] }.sorted()[pr.size / 2]; py += pr.map { it[1] }.sorted()[pr.size / 2]
+            tx += PTS[pt][0]; ty += PTS[pt][1]
+        }
+        if (px.size < 6) return
+        fun fit1(p: List<Float>, t: List<Float>): FloatArray {
+            val mp = p.average().toFloat(); val mt = t.average().toFloat()
+            var sxy = 0f; var sxx = 0f
+            for (i in p.indices) { sxy += (p[i] - mp) * (t[i] - mt); sxx += (p[i] - mp) * (p[i] - mp) }
+            val b = if (sxx < 1e-6f) 1f else (sxy / sxx).coerceIn(1f, 2.5f)
+            return floatArrayOf(mt - b * mp, b)
+        }
+        val fx1 = fit1(px, tx); val fy1 = fit1(py, ty)
+        m.post = floatArrayOf(fx1[0], fx1[1], fy1[0], fy1[1])
     }
 
     private fun finishPoints(): Boolean {
@@ -224,6 +254,7 @@ class EyeEngine(private val settings: Settings) {
         val quad = eQuad < eLin * 0.9f
         val err = min(eLin, eQuad)
         val m = Array(3) { train(clean, it, quad) }
+        for (k in 0 until 3) m[k]?.let { stretch(it, clean, k) }
         val ok = m.all { it != null } && err < 0.12f
         if (m.all { it != null } && (ok || attempt >= 1)) {
             models = m; biasX = 0f; biasY = 0f

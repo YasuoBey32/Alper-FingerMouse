@@ -134,9 +134,9 @@ class MainActivity : AppCompatActivity() {
             else Toast.makeText(this, "Göz modunu açıp başlatınca kalibrasyon ekranı gelecek", Toast.LENGTH_LONG).show()
         })
         val eyeGuide = listOf(
-            "🎯  Saf göz bakışı modunda" to "9 nokta kalibrasyon (kalibrasyon butonu)",
+            "🎯  İlk açılışta 9 noktaya gözünle bak" to "Kalibrasyon (kaydedilir, butonla yenilenir)",
             "🧲  Yeşil çerçeve" to "Tıklama o simgeye yapışır",
-            "🙂  Kafanı hafifçe çevir / eğ" to "İmleç oraya gider (açılışta ortaya bak = merkez)",
+            "👀  Kafan sabit, sadece gözünle bak" to "İmleç oraya gider",
             "😉  Sağ gözü kısa kırp" to "Tıkla / aç",
             "😉  Sağ gözü uzun kapalı tut (0.7 sn)" to "Sürükle: sol gözle taşı, sağ gözü açınca bırak",
             "😜  Sol gözü kırp" to "Geri",
@@ -145,11 +145,14 @@ class MainActivity : AppCompatActivity() {
             "😌  Normal göz kırpma" to "Sayılmaz",
         )
         for ((g, a2) in eyeGuide) root.addView(row(g, a2))
-        root.addView(slider("Kafa hassasiyeti (az = yavaş, çok = az kafa çevir)", ((settings.eyeHeadGain - 0.5f) / 2f * 100).toInt()) {
-            settings.eyeHeadGain = 0.5f + it / 100f * 2f
+        root.addView(slider("Dikey hassasiyet (aşağı/yukarı yetişmiyorsa artır)", ((settings.eyeVGain - 0.8f) / 1.2f * 100).toInt()) {
+            settings.eyeVGain = 0.8f + it / 100f * 1.2f
         })
-        root.addView(switch("Saf göz bakışı (deneysel, isabet düşük)", settings.eyeCursor == "gaze") {
-            settings.eyeCursor = if (it) "gaze" else "head"
+        root.addView(slider("Yatay hassasiyet", ((settings.eyeHGain - 0.8f) / 1.2f * 100).toInt()) {
+            settings.eyeHGain = 0.8f + it / 100f * 1.2f
+        })
+        root.addView(switch("İmleci gözle değil kafayla yönet", settings.eyeCursor == "head") {
+            settings.eyeCursor = if (it) "head" else "gaze"
         })
         root.addView(switch("Sağ / sol gözü ters çevir", settings.eyeSwap) { settings.eyeSwap = it })
         root.addView(switch("Mıknatıs: tıklamayı en yakın simgeye yapıştır", settings.eyeSnap) { settings.eyeSnap = it })
