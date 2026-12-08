@@ -33,7 +33,7 @@ class EyeEngine(private val settings: Settings) {
 
         const val CLOSED = 0.50f; const val OPEN = 0.30f
         const val TAP_MIN = 200L; const val TAP_MAX = 700L; const val BACK_MAX = 1200L
-        const val EDGE_HOLD = 600L; const val EDGE_REPEAT = 700L
+        const val EDGE_HOLD = 1200L; const val EDGE_REPEAT = 900L
 
         const val INTRO_MS = 3000L; const val PT_MS = 1700L; const val PT_SKIP = 650L
         const val RESULT_MS = 2200L; const val CENTER_MS = 1600L; const val CENTER_SKIP = 600L
@@ -42,6 +42,8 @@ class EyeEngine(private val settings: Settings) {
             floatArrayOf(0.9f, 0.08f), floatArrayOf(0.9f, 0.5f), floatArrayOf(0.9f, 0.92f),
             floatArrayOf(0.5f, 0.92f), floatArrayOf(0.1f, 0.92f), floatArrayOf(0.1f, 0.5f),
         )
+        val STD_FLOOR = floatArrayOf(0.02f, 0.015f, 0.06f, 0.06f)
+        const val RECENTER_HOLD = 1500L
         const val SEL_BOTH = 0; const val SEL_A = 1; const val SEL_B = 2
     }
 
@@ -96,7 +98,8 @@ class EyeEngine(private val settings: Settings) {
         if (use.size < 12) return null
         val f = use.map { feats(it, sel) }
         val mean = FloatArray(4) { i -> f.map { it[i] }.average().toFloat() }
-        val std = FloatArray(4) { i -> max(1e-4f, sqrt(f.map { (it[i] - mean[i]) * (it[i] - mean[i]) }.average()).toFloat()) }
+        // Taban: kalibrasyonda bas neredeyse hic oynamaz; kucuk std sonradan kafa egilince imleci ucururdu
+        val std = FloatArray(4) { i -> max(STD_FLOOR[i], sqrt(f.map { (it[i] - mean[i]) * (it[i] - mean[i]) }.average()).toFloat()) }
         val phi = f.map { basis(it, mean, std, quad) }
         val lam = 0.02 * use.size
         val wx = ridge(phi, use.map { PTS[it[0].toInt()][0].toDouble() }, lam) ?: return null
@@ -125,6 +128,7 @@ class EyeEngine(private val settings: Settings) {
     private val hist = ArrayDeque<TPoint>()
     private var models: Array<Model?> = arrayOfNulls(3)
     private var biasX = 0f; private var biasY = 0f
+    private var rawY = 0.5f
 
     // Kalibrasyon akisi
     private var phase = "intro"      // intro, points, result, center, ready
@@ -182,6 +186,7 @@ class EyeEngine(private val settings: Settings) {
     private fun predict(feat: FloatArray, sel: Int): FloatArray? {
         val m = models[sel] ?: return null
         val p = m.predict(feats(feat, sel))
+        rawY = p[1] + biasY
         return floatArrayOf((p[0] + biasX).coerceIn(0f, 1f), (p[1] + biasY).coerceIn(0f, 1f))
     }
 
@@ -284,7 +289,7 @@ class EyeEngine(private val settings: Settings) {
                         if (centerPred.size >= 5) {
                             val mx = centerPred.map { it[0] }.sorted()[centerPred.size / 2]
                             val my = centerPred.map { it[1] }.sorted()[centerPred.size / 2]
-                            biasX = (0.5f - mx).coerceIn(-0.25f, 0.25f); biasY = (0.5f - my).coerceIn(-0.25f, 0.25f)
+                            biasX = (0.5f - mx).coerceIn(-0.35f, 0.35f); biasY = (0.5f - my).coerceIn(-0.35f, 0.35f)
                         }
                         phase = "ready"; fx.reset(); fy.reset(); out += Act.Haptic(20)
                     } else {
@@ -332,6 +337,12 @@ class EyeEngine(private val settings: Settings) {
             fired = eyeState == "both" // iki goz kapali -> tek goze gecis (dogal kirpma sonu) sayilmaz
             eyeState = st; eyeSince = t; held = 0
         }
+        // Iki goz 1.5 sn kapali: hizli merkezleme (imlec kaydiysa)
+        if (eyeState == "both" && !fired && held >= RECENTER_HOLD) {
+            fired = true; out += Act.Haptic(40)
+            phase = "center"; phaseT = 0; centerPred.clear()
+            return calib("Hizli merkezleme", "Ortadaki noktaya bak", target = true)
+        }
         // Sag goz uzun kapali: surukle basla
         if (eyeState == "winkR" && !fired && !dragging && held >= TAP_MAX) {
             out += Act.DragStart(stable.x, stable.y); out += Act.Haptic(35)
@@ -344,7 +355,13 @@ class EyeEngine(private val settings: Settings) {
         }
 
         // ---- Kenarda bekle = kaydir ----
-        val edge = when { cy > 0.95f -> 1; cy < 0.05f -> -1; else -> 0 }
+        // Sadece bilerek kenara bakinca: tahmin ekranin cok disindaysa (takip bozuk) kaydirma yok
+        val edge = when {
+            !settings.eyeEdgeScroll -> 0
+            cy > 0.95f && rawY < 1.08f -> 1
+            cy < 0.05f && rawY > -0.08f -> -1
+            else -> 0
+        }
         if (edge != 0 && bothOpen) {
             if (edgeSince < 0) edgeSince = t
             if (t - edgeSince > EDGE_HOLD && t - edgeLast > EDGE_REPEAT) {

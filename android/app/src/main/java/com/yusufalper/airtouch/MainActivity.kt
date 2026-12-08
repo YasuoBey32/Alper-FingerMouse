@@ -139,11 +139,13 @@ class MainActivity : AppCompatActivity() {
             "😉  Sağ gözü kısa kırp" to "Tıkla / aç",
             "😉  Sağ gözü uzun kapalı tut (0.7 sn)" to "Sürükle: sol gözle taşı, sağ gözü açınca bırak",
             "😜  Sol gözü kırp" to "Geri",
-            "⬇️  Ekranın alt / üst kenarına bak" to "Aşağı / yukarı kaydır",
+            "⬇️  Alt / üst kenara 1.2 sn bak" to "Aşağı / yukarı kaydır (ayardan kapatılır)",
+            "😑  İki gözü 1.5 sn kapat" to "Hızlı merkezleme (imleç kaydıysa)",
             "😌  Normal göz kırpma" to "Sayılmaz",
         )
         for ((g, a2) in eyeGuide) root.addView(row(g, a2))
         root.addView(switch("Sağ / sol gözü ters çevir", settings.eyeSwap) { settings.eyeSwap = it })
+        root.addView(switch("Kenara bakınca kaydır", settings.eyeEdgeScroll) { settings.eyeEdgeScroll = it })
         root.addView(slider("Göz imleci sabitliği", ((settings.eyeDeadzone - 0.004f) / 0.03f * 100).toInt()) {
             settings.eyeDeadzone = 0.004f + it / 100f * 0.03f
         })

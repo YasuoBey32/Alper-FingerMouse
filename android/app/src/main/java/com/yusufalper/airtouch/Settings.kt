@@ -57,6 +57,11 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("eyeCalNeeded", true)
         set(v) = p.edit().putBoolean("eyeCalNeeded", v).apply()
 
+    /** Kenara bakinca kaydir. */
+    var eyeEdgeScroll: Boolean
+        get() = p.getBoolean("eyeEdgeScroll", true)
+        set(v) = p.edit().putBoolean("eyeEdgeScroll", v).apply()
+
     /** Sag/sol goz ters algilaniyorsa. */
     var eyeSwap: Boolean
         get() = p.getBoolean("eyeSwap", false)
