@@ -24,6 +24,40 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 12 * dp }
     private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 15 * dp; textAlign = Paint.Align.CENTER }
     private val oval = RectF()
+    private val dim = Paint().apply { color = Color.argb(225, 7, 10, 16) }
+    private val accent = Color.rgb(0, 229, 160)
+    private val calTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 24 * dp; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+    private val calText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(190, 200, 210); textSize = 15 * dp; textAlign = Paint.Align.CENTER }
+    private val tRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp; color = Color.rgb(0, 229, 160) }
+    private val tDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val barBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 255, 255, 255) }
+    private val barFg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0, 229, 160) }
+
+    /** Tam ekran kalibrasyon: karartma, baslik, hedef (kuculen halka), toplam ilerleme cubugu. */
+    private fun drawCalibration(c: Canvas, w: Float, h: Float) {
+        c.drawRect(0f, 0f, w, h, dim)
+        val target = state.mode == "calib"
+        // Yazi hedefin ustune binmesin: hedef ustteyse yazi altta
+        val ty = if (target && state.y < 0.45f) h * 0.62f else h * 0.24f
+        if (state.title.isNotEmpty()) c.drawText(state.title, w / 2, ty, calTitle)
+        var ly = ty + 30 * dp
+        for (line in state.text.split("\n")) { c.drawText(line, w / 2, ly, calText); ly += 21 * dp }
+        if (target) {
+            val x = state.x * w; val y = state.y * h
+            val r = (34 - 24 * state.progress) * dp
+            tRing.alpha = 255
+            c.drawCircle(x, y, r, tRing)
+            tRing.alpha = 90
+            c.drawCircle(x, y, r + 10 * dp * (1 - state.progress), tRing)
+            c.drawCircle(x, y, 5 * dp, tDot)
+            tDot.color = accent; c.drawCircle(x, y, 2 * dp, tDot); tDot.color = Color.WHITE
+        }
+        if (state.overall > 0f) {
+            val bw = w * 0.6f; val bx = (w - bw) / 2; val by = h - 70 * dp
+            c.drawRoundRect(bx, by, bx + bw, by + 6 * dp, 3 * dp, 3 * dp, barBg)
+            c.drawRoundRect(bx, by, bx + bw * state.overall.coerceIn(0f, 1f), by + 6 * dp, 3 * dp, 3 * dp, barFg)
+        }
+    }
 
     private val bones = intArrayOf(0,1, 1,2, 2,3, 3,4, 0,5, 5,6, 6,7, 7,8, 5,9, 9,10, 10,11, 11,12,
         9,13, 13,14, 14,15, 15,16, 13,17, 17,18, 18,19, 19,20, 0,17)
@@ -57,6 +91,7 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        if (state.mode == "calib" || state.mode == "calibmsg") { drawCalibration(c, w, h); return }
         if (state.hand || state.paused) {
             val x = state.x * w; val y = state.y * h
             val col = color()

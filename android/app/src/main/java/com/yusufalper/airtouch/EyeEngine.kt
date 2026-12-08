@@ -4,65 +4,157 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
- * Sadece gozle kontrol (Alper AirTouch Goz Modu).
+ * Alper AirTouch Goz Modu: nereye bakiyorsan imlec orada.
  *
- * Imlec: bas yonu (burun ucunun goz koselerine gore yeri) + goz bebegi (iris) kaymasi.
- * Telefonun tutulusu her seferinde degistigi icin her baslangicta 5 noktali kalibrasyon yapilir
- * (ekranda cikan noktaya bak) ve sinyal -> ekran dogrusal olarak oturtulur (en kucuk kareler).
+ *  - Sag goz kisa kirp (0.2-0.7 sn)     -> o noktaya tikla
+ *  - Sag goz uzun kapali (>= 0.7 sn)    -> surukle: sol gozle tasi, sag gozu acinca birak
+ *  - Sol goz kirp (0.2-1.2 sn)          -> geri
+ *  - Imleci alt/ust kenarda tut          -> kaydir
+ *  - Iki gozle dogal kirpma              -> hicbir sey (sayilmaz)
  *
- * Hareketler:
- *  - Iki gozu bilerek kirp (0.25-1.2 sn kapali)  -> imlecin oldugu yere dokun (uygulama/sekme acar)
- *  - Iki gozu 2 sn kapali tut                      -> Geri
- *  - Tek gozu kirp (0.25-1.2 sn)                   -> surukle BASLAT / BIRAK (arada bakisla tasinir)
- *  - Surukleme sirasinda iki goz kirpmak da birakir
- *  - Imleci ekranin alt/ust kenarinda 0.6 sn tut    -> asagi/yukari kaydir (tuttukca devam)
- * Dogal goz kirpma (~0.1-0.2 sn) sayilmaz.
+ * Bakis: her gozde iris merkezi (5 iris noktasi ortalamasi) goz koselerine gore + bas yonu.
+ * Kalibrasyon: 9 nokta, her karede ornek, aykiri ornek ayiklama, standartlastirilmis ozelliklerle
+ * ridge regresyon (dogrusal ya da ikinci derece; nokta-disarida-birak hatasina gore secilir).
+ * Iki goz, yalniz sag, yalniz sol icin ayri model (goz kirparken acik gozle takip surer).
+ * Kalibrasyon kaydedilir; her acilista 1 noktali hizli merkezleme yapilir.
  */
 class EyeEngine(private val settings: Settings) {
 
     companion object {
-        // Yuz agi noktalari (MediaPipe Face Mesh, 478 nokta, iris dahil)
+        // Face Mesh (478 nokta). A = kisinin SAG gozu, B = SOL gozu (anatomik; aynalama indeksi degistirmez)
         const val NOSE = 1
-        const val EYE_A_OUT = 33; const val EYE_A_IN = 133; const val IRIS_A = 468
-        const val EYE_B_IN = 362; const val EYE_B_OUT = 263; const val IRIS_B = 473
+        const val A_OUT = 33; const val A_IN = 133
+        const val B_IN = 362; const val B_OUT = 263
+        val IRIS_A = intArrayOf(468, 469, 470, 471, 472)
+        val IRIS_B = intArrayOf(473, 474, 475, 476, 477)
 
-        const val CLOSED = 0.50f; const val OPEN = 0.30f; const val DIFF = 0.30f
-        const val BLINK_MIN = 250L; const val BLINK_MAX = 1200L; const val BACK_HOLD = 2000L
+        const val CLOSED = 0.50f; const val OPEN = 0.30f
+        const val TAP_MIN = 200L; const val TAP_MAX = 700L; const val BACK_MAX = 1200L
         const val EDGE_HOLD = 600L; const val EDGE_REPEAT = 700L
-        const val CAL_STEP = 1600L; const val CAL_SKIP = 600L // her noktada ilk 0.6 sn goz yerlessin
-        val CAL_PTS = arrayOf(
-            floatArrayOf(0.5f, 0.5f), floatArrayOf(0.12f, 0.1f), floatArrayOf(0.88f, 0.1f),
-            floatArrayOf(0.88f, 0.9f), floatArrayOf(0.12f, 0.9f), floatArrayOf(0.5f, 0.5f),
+
+        const val INTRO_MS = 3000L; const val PT_MS = 1700L; const val PT_SKIP = 650L
+        const val RESULT_MS = 2200L; const val CENTER_MS = 1600L; const val CENTER_SKIP = 600L
+        val PTS = arrayOf(
+            floatArrayOf(0.5f, 0.5f), floatArrayOf(0.1f, 0.08f), floatArrayOf(0.5f, 0.08f),
+            floatArrayOf(0.9f, 0.08f), floatArrayOf(0.9f, 0.5f), floatArrayOf(0.9f, 0.92f),
+            floatArrayOf(0.5f, 0.92f), floatArrayOf(0.1f, 0.92f), floatArrayOf(0.1f, 0.5f),
         )
+        const val SEL_BOTH = 0; const val SEL_A = 1; const val SEL_B = 2
     }
 
-    private val fx = OneEuro(0.5f, 1.5f); private val fy = OneEuro(0.5f, 1.5f)
-    private val sxF = OneEuro(1.2f, 0.8f); private val syF = OneEuro(1.2f, 0.8f)
+    // ------------------------------------------------------------ model
+    /** Standartlastirilmis 4 ozellik [gx, gy, hx, hy] -> ekran (x, y). */
+    class Model(val mean: FloatArray, val std: FloatArray, val wx: DoubleArray, val wy: DoubleArray, val quad: Boolean) {
+        fun phi(f: FloatArray): DoubleArray = basis(f, mean, std, quad)
+        fun predict(f: FloatArray): FloatArray {
+            val p = phi(f); var x = 0.0; var y = 0.0
+            for (i in p.indices) { x += wx[i] * p[i]; y += wy[i] * p[i] }
+            return floatArrayOf(x.toFloat(), y.toFloat())
+        }
+        fun encode(): String = listOf(
+            mean.joinToString(","), std.joinToString(","), wx.joinToString(","), wy.joinToString(","), if (quad) "1" else "0"
+        ).joinToString("/")
+    }
+
+    private fun decode(s: String): Model? = try {
+        val p = s.split("/")
+        Model(p[0].split(",").map { it.toFloat() }.toFloatArray(), p[1].split(",").map { it.toFloat() }.toFloatArray(),
+            p[2].split(",").map { it.toDouble() }.toDoubleArray(), p[3].split(",").map { it.toDouble() }.toDoubleArray(), p[4] == "1")
+    } catch (e: Exception) { null }
+
+    private fun ridge(rows: List<DoubleArray>, v: List<Double>, lambda: Double): DoubleArray? {
+        val n = rows[0].size
+        val m = Array(n) { DoubleArray(n + 1) }
+        for (k in rows.indices) {
+            val r = rows[k]
+            for (a in 0 until n) { for (b in 0 until n) m[a][b] += r[a] * r[b]; m[a][n] += r[a] * v[k] }
+        }
+        for (a in 1 until n) m[a][a] += lambda // sabit terim cezasiz
+        for (c in 0 until n) {
+            var p = c; for (rr in c until n) if (abs(m[rr][c]) > abs(m[p][c])) p = rr
+            if (abs(m[p][c]) < 1e-12) return null
+            val tmp = m[c]; m[c] = m[p]; m[p] = tmp
+            for (rr in 0 until n) if (rr != c) {
+                val k = m[rr][c] / m[c][c]; for (cc in c..n) m[rr][cc] -= k * m[c][cc]
+            }
+        }
+        return DoubleArray(n) { m[it][n] / m[it][it] }
+    }
+
+    /** samples: her satir [nokta, a_gx, a_gy, b_gx, b_gy, hx, hy] */
+    private fun feats(s: FloatArray, sel: Int): FloatArray = when (sel) {
+        SEL_A -> floatArrayOf(s[1], s[2], s[5], s[6])
+        SEL_B -> floatArrayOf(s[3], s[4], s[5], s[6])
+        else -> floatArrayOf((s[1] + s[3]) / 2, (s[2] + s[4]) / 2, s[5], s[6])
+    }
+
+    private fun train(rows: List<FloatArray>, sel: Int, quad: Boolean, skipPt: Int = -1): Model? {
+        val use = rows.filter { it[0].toInt() != skipPt }
+        if (use.size < 12) return null
+        val f = use.map { feats(it, sel) }
+        val mean = FloatArray(4) { i -> f.map { it[i] }.average().toFloat() }
+        val std = FloatArray(4) { i -> max(1e-4f, sqrt(f.map { (it[i] - mean[i]) * (it[i] - mean[i]) }.average()).toFloat()) }
+        val phi = f.map { basis(it, mean, std, quad) }
+        val lam = 0.02 * use.size
+        val wx = ridge(phi, use.map { PTS[it[0].toInt()][0].toDouble() }, lam) ?: return null
+        val wy = ridge(phi, use.map { PTS[it[0].toInt()][1].toDouble() }, lam) ?: return null
+        return Model(mean, std, wx, wy, quad)
+    }
+
+    /** Nokta-disarida-birak ortalama hatasi (ekran orani). */
+    private fun looError(rows: List<FloatArray>, quad: Boolean): Float {
+        var sum = 0f; var n = 0
+        for (pt in PTS.indices) {
+            val test = rows.filter { it[0].toInt() == pt }; if (test.isEmpty()) continue
+            val m = train(rows, SEL_BOTH, quad, pt) ?: return 9f
+            val px = test.map { m.predict(feats(it, SEL_BOTH)) }
+            val mx = px.map { it[0] }.sorted()[px.size / 2]; val my = px.map { it[1] }.sorted()[px.size / 2]
+            sum += hypot(mx - PTS[pt][0], my - PTS[pt][1]); n++
+        }
+        return if (n < 7) 9f else sum / n
+    }
+
+    // ------------------------------------------------------------ durum
+    private val raw = Array(6) { OneEuro(1.5f, 0.6f) }
+    private val fx = OneEuro(0.35f, 3f); private val fy = OneEuro(0.35f, 3f)
     private var paused = false
     private var cx = 0.5f; private var cy = 0.5f
     private val hist = ArrayDeque<TPoint>()
+    private var models: Array<Model?> = arrayOfNulls(3)
+    private var biasX = 0f; private var biasY = 0f
 
-    // Kalibrasyon
-    private var calStart = -1L
-    private val calSamples = Array(CAL_PTS.size) { ArrayList<FloatArray>() }
-    private var mapX = floatArrayOf(0.5f, 3f, 0f) // ekranX = a0 + a1*sx + a2*sy
-    private var mapY = floatArrayOf(0.5f, 0f, 3f)
-    private var calibrated = false
-    private var calFails = 0
+    // Kalibrasyon akisi
+    private var phase = "intro"      // intro, points, result, center, ready
+    private var phaseT = 0L; private var lastT = -1L
+    private var attempt = 0
+    private val samples = ArrayList<FloatArray>()
+    private val centerPred = ArrayList<FloatArray>()
+    private var resultText = ""; private var resultOk = true
 
-    // Goz kirpma
-    private var refA = -1f; private var refB = -1f // goz acikken EAR (ust zarf, kisiye/aciya uyar)
-    private var l = 0f; private var r = 0f
+    // Gozler
+    private var refA = -1f; private var refB = -1f
+    private var a = 0f; private var b = 0f   // kapaklik 0 acik .. 1 kapali
     private var eyeState = "open"; private var eyeSince = 0L; private var fired = false
     private var dragging = false
     private var edgeSince = -1L; private var edgeLast = 0L
-    private var faceSeen = -1L
+
+    init { load() }
+
+    private fun load() {
+        val s = settings.eyeCal
+        val parts = if (s.isEmpty()) emptyList() else s.split(";")
+        models = if (parts.size == 3) Array(3) { decode(parts[it]) } else arrayOfNulls(3)
+        val haveModel = models.all { it != null }
+        phase = if (haveModel && !settings.eyeCalNeeded) "center" else "intro"
+        phaseT = 0L; attempt = 0; samples.clear(); centerPred.clear(); biasX = 0f; biasY = 0f
+    }
 
     fun isPaused() = paused
     fun setPaused(p: Boolean) { paused = p }
-    fun recalibrate() { calStart = -1L; calibrated = false; calFails = 0 }
+    fun recalibrate() { load() }
 
     private fun ear(f: List<FloatArray>, o: Int, i: Int, up: IntArray, lo: IntArray): Float {
         val w = max(1e-4f, hypot(f[o][0] - f[i][0], f[o][1] - f[i][1]))
@@ -71,163 +163,189 @@ class EyeEngine(private val settings: Settings) {
         return v / up.size / w
     }
 
-    /** Bas+iris sinyali (ham, olceksiz). */
-    private fun signal(f: List<FloatArray>): FloatArray {
-        fun mid(a: Int, b: Int) = floatArrayOf((f[a][0] + f[b][0]) / 2, (f[a][1] + f[b][1]) / 2)
-        val iod = max(0.02f, hypot(f[EYE_A_OUT][0] - f[EYE_B_OUT][0], f[EYE_A_OUT][1] - f[EYE_B_OUT][1]))
-        val eyes = mid(EYE_A_OUT, EYE_B_OUT)
-        // Bas yonu: burun ucu goz hattinin ortasina gore (yuz kaysa da degismez, donunce degisir)
-        val hx = (f[NOSE][0] - eyes[0]) / iod
-        val hy = (f[NOSE][1] - eyes[1]) / iod
-        // Iris: her gozde goz bebegi, goz koselerinin ortasina gore
-        val ca = mid(EYE_A_OUT, EYE_A_IN); val cb = mid(EYE_B_IN, EYE_B_OUT)
-        val wa = max(0.005f, hypot(f[EYE_A_OUT][0] - f[EYE_A_IN][0], f[EYE_A_OUT][1] - f[EYE_A_IN][1]))
-        val wb = max(0.005f, hypot(f[EYE_B_OUT][0] - f[EYE_B_IN][0], f[EYE_B_OUT][1] - f[EYE_B_IN][1]))
-        val gx = ((f[IRIS_A][0] - ca[0]) / wa + (f[IRIS_B][0] - cb[0]) / wb) / 2
-        val gy = ((f[IRIS_A][1] - ca[1]) / wa + (f[IRIS_B][1] - cb[1]) / wb) / 2
-        val k = settings.irisWeight
-        return floatArrayOf(hx + k * gx, hy + k * gy)
+    private fun irisOffset(f: List<FloatArray>, iris: IntArray, o: Int, i: Int): FloatArray {
+        var ix = 0f; var iy = 0f
+        for (k in iris) { ix += f[k][0]; iy += f[k][1] }
+        ix /= iris.size; iy /= iris.size
+        val mx = (f[o][0] + f[i][0]) / 2; val my = (f[o][1] + f[i][1]) / 2
+        val w = max(0.005f, hypot(f[o][0] - f[i][0], f[o][1] - f[i][1]))
+        return floatArrayOf((ix - mx) / w, (iy - my) / w)
     }
 
-    /** 3 bilinmeyenli en kucuk kareler: v = a0 + a1*sx + a2*sy */
-    private fun fit(s: List<FloatArray>, v: List<Float>): FloatArray? {
-        val m = Array(3) { DoubleArray(4) }
-        for (i in s.indices) {
-            val row = doubleArrayOf(1.0, s[i][0].toDouble(), s[i][1].toDouble())
-            for (a in 0..2) { for (b in 0..2) m[a][b] += row[a] * row[b]; m[a][3] += row[a] * v[i] }
-        }
-        for (c in 0..2) { // Gauss eleme
-            var p = c; for (rr in c..2) if (abs(m[rr][c]) > abs(m[p][c])) p = rr
-            if (abs(m[p][c]) < 1e-9) return null
-            val t = m[c]; m[c] = m[p]; m[p] = t
-            for (rr in 0..2) if (rr != c) {
-                val k = m[rr][c] / m[c][c]; for (cc in c..3) m[rr][cc] -= k * m[c][cc]
-            }
-        }
-        return FloatArray(3) { (m[it][3] / m[it][it]).toFloat() }
-    }
-
-    private fun finishCalibration() {
-        val s = ArrayList<FloatArray>(); val vx = ArrayList<Float>(); val vy = ArrayList<Float>()
-        for (i in CAL_PTS.indices) {
-            val smp = calSamples[i]; if (smp.size < 3) continue
-            val med = floatArrayOf(smp.map { it[0] }.sorted()[smp.size / 2], smp.map { it[1] }.sorted()[smp.size / 2])
-            s += med; vx += CAL_PTS[i][0]; vy += CAL_PTS[i][1]
-        }
-        val ax = if (s.size >= 4) fit(s, vx) else null
-        val ay = if (s.size >= 4) fit(s, vy) else null
-        // Gecerli mi? Kalibrasyon noktalari tahminle 0.15'ten yakin olmali
-        var ok = ax != null && ay != null
-        if (ok) for (k in s.indices) {
-            val px = ax!![0] + ax[1] * s[k][0] + ax[2] * s[k][1]
-            val py = ay!![0] + ay[1] * s[k][0] + ay[2] * s[k][1]
-            if (hypot(px - vx[k], py - vy[k]) > 0.2f) ok = false
-        }
-        if (!ok) { calFails++; calStart = -1L; if (calFails < 3) return }
-        if (ax != null && ay != null && (ok || calFails >= 3)) { mapX = ax; mapY = ay }
-        calibrated = true
-        fx.reset(); fy.reset()
-    }
+    private fun closeness(e: Float, ref: Float) = ((0.85f - e / max(1e-4f, ref)) / 0.45f).coerceIn(0f, 1f)
 
     private fun resetEyes(out: MutableList<Act>) {
         if (dragging) out += Act.DragEnd(cx, cy)
         dragging = false; eyeState = "open"; fired = false; edgeSince = -1L
     }
 
-    /** f: aynalanmis yuz noktalari (0..1) ya da null; blinkA/B: 0 acik..1 kapali. */
+    private fun predict(feat: FloatArray, sel: Int): FloatArray? {
+        val m = models[sel] ?: return null
+        val p = m.predict(feats(feat, sel))
+        return floatArrayOf((p[0] + biasX).coerceIn(0f, 1f), (p[1] + biasY).coerceIn(0f, 1f))
+    }
+
+    private fun finishPoints(): Boolean {
+        // Aykiri ornekleri ayikla: her noktada iki goz bakisinin medyanindan uzak olanlar
+        val clean = ArrayList<FloatArray>()
+        for (pt in PTS.indices) {
+            val s = samples.filter { it[0].toInt() == pt }; if (s.size < 4) continue
+            val g = s.map { feats(it, SEL_BOTH) }
+            val mx = g.map { it[0] }.sorted()[g.size / 2]; val my = g.map { it[1] }.sorted()[g.size / 2]
+            val d = g.map { hypot(it[0] - mx, it[1] - my) }
+            val mad = max(1e-3f, d.sorted()[d.size / 2])
+            for (k in s.indices) if (d[k] <= 3f * mad) clean += s[k]
+        }
+        val eLin = looError(clean, false); val eQuad = looError(clean, true)
+        val quad = eQuad < eLin * 0.9f
+        val err = min(eLin, eQuad)
+        val m = Array(3) { train(clean, it, quad) }
+        val ok = m.all { it != null } && err < 0.12f
+        if (m.all { it != null } && (ok || attempt >= 1)) {
+            models = m; biasX = 0f; biasY = 0f
+            settings.eyeCal = m.joinToString(";") { it!!.encode() }
+            settings.eyeCalNeeded = false
+        }
+        val pct = (err * 100).toInt()
+        val q = when { err < 0.05f -> "Mukemmel"; err < 0.08f -> "Cok iyi"; err < 0.12f -> "Iyi"; err < 0.18f -> "Orta"; else -> "Zayif" }
+        resultOk = ok || (attempt >= 1 && models.all { it != null })
+        resultText = if (err >= 9f) "Goz yeterince gorulmedi" else "Kalite: $q (hata %$pct)"
+        return ok
+    }
+
+    private fun calib(title: String, text: String, x: Float = 0.5f, y: Float = 0.5f, p: Float = 0f, overall: Float = 0f, target: Boolean = false) =
+        EngineState(true, x, y, mode = if (target) "calib" else "calibmsg", progress = p, text = text, title = title, overall = overall)
+
+    /** f: aynalanmis yuz noktalari (0..1) ya da null. */
+    @Suppress("UNUSED_PARAMETER")
     fun update(f: List<FloatArray>?, blinkA: Float, blinkB: Float, t: Long, out: MutableList<Act>): EngineState {
         if (f == null || f.size < 478) {
-            resetEyes(out); faceSeen = -1L; sxF.reset(); syF.reset()
-            return EngineState(false, cx, cy, mode = "idle", paused = paused,
-                text = if (calibrated || paused) "" else "Yuzunu kameraya goster")
+            resetEyes(out); lastT = -1L; raw.forEach { it.reset() }
+            val calibrating = phase != "ready"
+            return EngineState(false, cx, cy, mode = if (calibrating) "calibmsg" else "idle", paused = paused,
+                title = if (calibrating) "Goz kalibrasyonu" else "", text = if (paused) "" else "Yuzunu kameraya goster")
         }
-        if (faceSeen < 0) faceSeen = t
+        val dt = if (lastT < 0) 0L else min(100L, t - lastT); lastT = t
         if (paused) return EngineState(true, cx, cy, mode = "idle", paused = true)
 
-        // Goz kapakligi: goz kapagi acikligi (EAR) / kisinin acik goz seviyesi.
-        // Telefona asagi bakinca goz zaten biraz kisilir; acik seviye buna uyar (blendshape bunu kapali saniyordu).
-        val ea = ear(f, EYE_A_OUT, EYE_A_IN, intArrayOf(160, 159, 158), intArrayOf(144, 145, 153))
-        val eb = ear(f, EYE_B_OUT, EYE_B_IN, intArrayOf(387, 386, 385), intArrayOf(373, 374, 380))
+        // ---- Goz kapakligi (EAR / kisinin acik goz seviyesi) ----
+        val ea = ear(f, A_OUT, A_IN, intArrayOf(160, 159, 158), intArrayOf(144, 145, 153))
+        val eb = ear(f, B_OUT, B_IN, intArrayOf(387, 386, 385), intArrayOf(373, 374, 380))
         if (refA < 0) { refA = ea; refB = eb }
         refA = if (ea > refA) refA + (ea - refA) * 0.3f else refA - (refA - ea) * 0.004f
         refB = if (eb > refB) refB + (eb - refB) * 0.3f else refB - (refB - eb) * 0.004f
-        fun closed(e: Float, ref: Float) = ((0.85f - e / max(1e-4f, ref)) / 0.45f).coerceIn(0f, 1f)
-        val la = closed(ea, refA); val rb = closed(eb, refB)
-        l = 0.5f * l + 0.5f * la; r = 0.5f * r + 0.5f * rb
-        val eyesOpen = l < OPEN && r < OPEN
+        a = 0.5f * a + 0.5f * closeness(ea, refA); b = 0.5f * b + 0.5f * closeness(eb, refB)
+        val swap = settings.eyeSwap
+        val right = if (swap) b else a; val left = if (swap) a else b
+        val bothOpen = a < OPEN && b < OPEN
 
-        val raw = signal(f)
-        val sx = sxF.filter(raw[0], t); val sy = syF.filter(raw[1], t)
+        // ---- Bakis ozellikleri ----
+        val ga = irisOffset(f, IRIS_A, A_OUT, A_IN); val gb = irisOffset(f, IRIS_B, B_OUT, B_IN)
+        val iod = max(0.02f, hypot(f[A_OUT][0] - f[B_OUT][0], f[A_OUT][1] - f[B_OUT][1]))
+        val hx = (f[NOSE][0] - (f[A_OUT][0] + f[B_OUT][0]) / 2) / iod
+        val hy = (f[NOSE][1] - (f[A_OUT][1] + f[B_OUT][1]) / 2) / iod
+        val rv = floatArrayOf(ga[0], ga[1], gb[0], gb[1], hx, hy)
+        val sm = FloatArray(6) { raw[it].filter(rv[it], t) }
+        val feat = floatArrayOf(0f, sm[0], sm[1], sm[2], sm[3], sm[4], sm[5])
 
-        // ---- Kalibrasyon ----
-        if (!calibrated) {
-            if (t - faceSeen < 500) return EngineState(true, 0.5f, 0.5f, mode = "calib", text = "Hazirlan...")
-            if (calStart < 0) { calStart = t; calSamples.forEach { it.clear() } }
-            val i = ((t - calStart) / CAL_STEP).toInt()
-            if (i >= CAL_PTS.size) {
-                finishCalibration()
-                if (!calibrated) return EngineState(true, 0.5f, 0.5f, mode = "calib", text = "Olmadi, tekrar: noktalara bak")
-                out += Act.Haptic(30)
-            }
-            else {
-                val inStep = (t - calStart) % CAL_STEP
-                if (inStep > CAL_SKIP && min(l, r) < CLOSED) calSamples[i] += floatArrayOf(sx, sy)
-                val p = CAL_PTS[i]
-                return EngineState(true, p[0], p[1], mode = "calib", progress = inStep.toFloat() / CAL_STEP,
-                    text = (if (calFails > 0) "Tekrar: " else "") + "Noktaya bak (${i + 1}/${CAL_PTS.size})")
-            }
-        }
-
-        // ---- Imlec (gozler aciksa guncellenir, kirparken donar) ----
-        if (eyesOpen) {
-            val tx = (mapX[0] + mapX[1] * sx + mapX[2] * sy).coerceIn(0f, 1f)
-            val ty = (mapY[0] + mapY[1] * sx + mapY[2] * sy).coerceIn(0f, 1f)
-            val nx = fx.filter(tx, t); val ny = fy.filter(ty, t)
-            // Olu bolge: bakis titremesini yut
-            if (hypot(nx - cx, ny - cy) > settings.eyeDeadzone) { cx = nx; cy = ny }
-            hist.addLast(TPoint(cx, cy, t)); while (hist.size > 20) hist.removeFirst()
-        }
-        // Kapanmaya baslamadan onceki konum (kirpma imleci kaydirmasin)
-        val stable = hist.lastOrNull { t - it.t > 180 } ?: hist.firstOrNull() ?: TPoint(cx, cy, t)
-
-        // ---- Goz durumu ----
-        val st = when {
-            l > CLOSED && r > CLOSED -> "both"
-            l > CLOSED && r < OPEN && l - r > DIFF -> "wink"
-            r > CLOSED && l < OPEN && r - l > DIFF -> "wink"
-            eyesOpen -> "open"
-            else -> if (eyeState == "open") "mid" else eyeState
-        }
-        var held = t - eyeSince
-        if (st != eyeState) {
-            if (st == "open" || st == "mid") {
-                if (!fired && held in BLINK_MIN..BLINK_MAX) {
-                    when (eyeState) {
-                        "both" -> if (dragging) { out += Act.DragEnd(stable.x, stable.y); dragging = false }
-                                  else out += Act.Tap(stable.x, stable.y)
-                        "wink" -> if (dragging) { out += Act.DragEnd(stable.x, stable.y); dragging = false }
-                                  else { out += Act.DragStart(stable.x, stable.y); dragging = true }
+        // ---- Kalibrasyon akisi ----
+        if (phase != "ready") {
+            phaseT += dt
+            when (phase) {
+                "intro" -> {
+                    if (phaseT >= INTRO_MS) { phase = "points"; phaseT = 0; samples.clear() }
+                    else {
+                        val n = 3 - (phaseT / 1000).toInt()
+                        return calib("Goz kalibrasyonu", "Telefonu sabit tut, basini oynatma.\nNoktalari sadece gozunle takip et.\n$n",
+                            p = phaseT.toFloat() / INTRO_MS)
+                    }
+                }
+                "points" -> {
+                    val i = (phaseT / PT_MS).toInt()
+                    if (i >= PTS.size) {
+                        val ok = finishPoints(); attempt++
+                        phase = "result"; phaseT = 0
+                        out += Act.Haptic(if (ok) 30 else 80)
+                    } else {
+                        val inPt = phaseT % PT_MS
+                        if (inPt > PT_SKIP && bothOpen) { val s = feat.copyOf(); s[0] = i.toFloat(); samples += s }
+                        return calib("Goz kalibrasyonu", "Noktaya bak  ${i + 1}/${PTS.size}", PTS[i][0], PTS[i][1],
+                            p = inPt.toFloat() / PT_MS, overall = (i + inPt.toFloat() / PT_MS) / PTS.size, target = true)
+                    }
+                }
+                "result" -> {
+                    if (phaseT >= RESULT_MS) {
+                        if (resultOk) { phase = "ready"; fx.reset(); fy.reset() }
+                        else { phase = "points"; phaseT = 0; samples.clear() }
+                    } else return calib("Kalibrasyon bitti", resultText + if (resultOk) "" else "\nTekrar ediliyor...", p = 1f, overall = 1f)
+                }
+                "center" -> {
+                    if (phaseT >= CENTER_MS) {
+                        if (centerPred.size >= 5) {
+                            val mx = centerPred.map { it[0] }.sorted()[centerPred.size / 2]
+                            val my = centerPred.map { it[1] }.sorted()[centerPred.size / 2]
+                            biasX = (0.5f - mx).coerceIn(-0.25f, 0.25f); biasY = (0.5f - my).coerceIn(-0.25f, 0.25f)
+                        }
+                        phase = "ready"; fx.reset(); fy.reset(); out += Act.Haptic(20)
+                    } else {
+                        if (phaseT > CENTER_SKIP && bothOpen) {
+                            val m = models[SEL_BOTH]
+                            if (m != null) centerPred += m.predict(feats(feat, SEL_BOTH))
+                        }
+                        return calib("Hizli merkezleme", "Ortadaki noktaya bak\n(Tam kalibrasyon: uygulamada 'Goz kalibrasyonu yap')",
+                            p = phaseT.toFloat() / CENTER_MS, target = true)
                     }
                 }
             }
-            if (!(eyeState == "both" && st == "mid") && !(eyeState == "wink" && st == "mid")) {
-                fired = eyeState == "both" && st == "wink" // iki gozden tek goze gecis kirpma sayilmaz
-                eyeState = st; eyeSince = t; held = 0
-            }
+            if (phase != "ready") return calib("Goz kalibrasyonu", "", p = 0f)
         }
-        if (eyeState == "both" && !fired && held >= BACK_HOLD) {
-            if (dragging) { out += Act.DragEnd(stable.x, stable.y); dragging = false }
-            out += Act.Global(GestureEngine.BACK); fired = true
+
+        // ---- Goz durumu ----
+        val st = when {
+            right > CLOSED && left > CLOSED -> "both"
+            right > CLOSED && left < 0.45f && right - left > 0.3f -> "winkR"
+            left > CLOSED && right < 0.45f && left - right > 0.3f -> "winkL"
+            bothOpen -> "open"
+            else -> if (eyeState == "open") "mid" else eyeState
+        }
+
+        // ---- Imlec: iki goz acikken iki gozle, surukleme sirasinda acik gozle ----
+        val sel = when {
+            bothOpen -> SEL_BOTH
+            dragging && st == "winkR" -> if (swap) SEL_A else SEL_B // sag kapali: sol gozle takip
+            else -> -1
+        }
+        if (sel >= 0) predict(feat, sel)?.let { p ->
+            val nx = fx.filter(p[0], t); val ny = fy.filter(p[1], t)
+            if (hypot(nx - cx, ny - cy) > settings.eyeDeadzone) { cx = nx; cy = ny }
+            if (sel == SEL_BOTH) { hist.addLast(TPoint(cx, cy, t)); while (hist.size > 20) hist.removeFirst() }
+        }
+        val stable = hist.lastOrNull { t - it.t > 180 } ?: hist.firstOrNull() ?: TPoint(cx, cy, t)
+
+        var held = t - eyeSince
+        if (st != eyeState && !(st == "mid" && eyeState != "open")) {
+            when (eyeState) {
+                "winkR" -> if (dragging) { out += Act.DragEnd(cx, cy); dragging = false }
+                           else if (!fired && held in TAP_MIN..TAP_MAX) out += Act.Tap(stable.x, stable.y)
+                "winkL" -> if (!fired && held in TAP_MIN..BACK_MAX) out += Act.Global(GestureEngine.BACK)
+            }
+            fired = eyeState == "both" // iki goz kapali -> tek goze gecis (dogal kirpma sonu) sayilmaz
+            eyeState = st; eyeSince = t; held = 0
+        }
+        // Sag goz uzun kapali: surukle basla
+        if (eyeState == "winkR" && !fired && !dragging && held >= TAP_MAX) {
+            out += Act.DragStart(stable.x, stable.y); out += Act.Haptic(35)
+            dragging = true; cx = stable.x; cy = stable.y
         }
 
         if (dragging) {
-            if (eyesOpen) out += Act.DragMove(cx, cy)
-            return EngineState(true, cx, cy, mode = "drag", text = "Surukle (tek goz kirp: birak)")
+            out += Act.DragMove(cx, cy)
+            return EngineState(true, cx, cy, mode = "drag", text = "Surukle (sag gozu ac: birak)")
         }
 
         // ---- Kenarda bekle = kaydir ----
-        val edge = when { cy > 0.93f -> 1; cy < 0.07f -> -1; else -> 0 }
-        if (edge != 0 && eyesOpen) {
+        val edge = when { cy > 0.95f -> 1; cy < 0.05f -> -1; else -> 0 }
+        if (edge != 0 && bothOpen) {
             if (edgeSince < 0) edgeSince = t
             if (t - edgeSince > EDGE_HOLD && t - edgeLast > EDGE_REPEAT) {
                 edgeLast = t
@@ -239,11 +357,17 @@ class EyeEngine(private val settings: Settings) {
         edgeSince = -1L
 
         return when (eyeState) {
-            "both" -> EngineState(true, stable.x, stable.y, mode = "hold",
-                progress = min(1f, held.toFloat() / BACK_HOLD),
-                text = if (held < BLINK_MAX) "Ac (goz ac)" else "Geri")
-            "wink" -> EngineState(true, stable.x, stable.y, mode = "pinch", text = "Tut")
+            "winkR" -> EngineState(true, stable.x, stable.y, mode = "pinch", progress = min(1f, held.toFloat() / TAP_MAX),
+                text = if (fired) "" else "Tikla / tut: surukle")
+            "winkL" -> EngineState(true, stable.x, stable.y, mode = "hold", text = if (fired) "" else "Geri")
             else -> EngineState(true, cx, cy, mode = "move")
         }
     }
+}
+
+/** [1, z1..z4] (+ gx^2, gy^2, gx*gy) ; z = standartlastirilmis ozellik */
+fun basis(f: FloatArray, mean: FloatArray, std: FloatArray, quad: Boolean): DoubleArray {
+    val z = DoubleArray(4) { ((f[it] - mean[it]) / std[it]).toDouble() }
+    return if (quad) doubleArrayOf(1.0, z[0], z[1], z[2], z[3], z[0] * z[0], z[1] * z[1], z[0] * z[1])
+    else doubleArrayOf(1.0, z[0], z[1], z[2], z[3])
 }

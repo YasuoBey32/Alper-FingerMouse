@@ -102,6 +102,8 @@ data class EngineState(
     val progress: Float = 0f,   // basili tutma hareketleri icin 0..1
     val paused: Boolean = false,
     val text: String = "",      // goz modu: imlec ustu yazi (bossa poz etiketi)
+    val title: String = "",     // kalibrasyon ekrani basligi
+    val overall: Float = 0f,    // kalibrasyon toplam ilerleme
 )
 
 /** Poz titremesini suzer: ayni poz art arda N kare gorulmeden kabul edilmez. */

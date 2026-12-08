@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
+import android.widget.Toast
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -127,18 +128,22 @@ class MainActivity : AppCompatActivity() {
             settings.eyeMode = it
             if (AirBus.running) { CameraService.stop(this); status.postDelayed({ CameraService.start(this) }, 700) }
         })
+        root.addView(button("🎯  Göz kalibrasyonu yap") {
+            settings.eyeCalNeeded = true
+            if (AirBus.running && settings.eyeMode) { CameraService.stop(this); status.postDelayed({ CameraService.start(this) }, 700) }
+            else Toast.makeText(this, "Göz modunu açıp başlatınca kalibrasyon ekranı gelecek", Toast.LENGTH_LONG).show()
+        })
         val eyeGuide = listOf(
-            "🎯  Başlarken 6 noktaya sırayla bak" to "Kalibrasyon (her açılışta, ~10 sn)",
-            "👀  Başını/gözünü çevir" to "İmleci oynat",
-            "😌  İki gözü bilerek kırp (~0.3-1 sn)" to "Dokun / aç",
-            "😴  İki gözü 2 sn kapalı tut" to "Geri",
-            "😉  Tek gözü kırp" to "Sürüklemeyi başlat / bırak",
-            "⬇️  İmleci alt / üst kenarda tut" to "Aşağı / yukarı kaydır",
+            "🎯  İlk açılışta 9 noktaya sadece gözünle bak" to "Kalibrasyon (kaydedilir, sonra 1 nokta merkezleme)",
+            "👀  Bir yere bak" to "İmleç oraya gider",
+            "😉  Sağ gözü kısa kırp" to "Tıkla / aç",
+            "😉  Sağ gözü uzun kapalı tut (0.7 sn)" to "Sürükle: sol gözle taşı, sağ gözü açınca bırak",
+            "😜  Sol gözü kırp" to "Geri",
+            "⬇️  Ekranın alt / üst kenarına bak" to "Aşağı / yukarı kaydır",
+            "😌  Normal göz kırpma" to "Sayılmaz",
         )
         for ((g, a2) in eyeGuide) root.addView(row(g, a2))
-        root.addView(slider("Göz bebeği etkisi (az = baş, çok = göz)", ((settings.irisWeight - 0.3f) / 3.0f * 100).toInt()) {
-            settings.irisWeight = 0.3f + it / 100f * 3.0f
-        })
+        root.addView(switch("Sağ / sol gözü ters çevir", settings.eyeSwap) { settings.eyeSwap = it })
         root.addView(slider("Göz imleci sabitliği", ((settings.eyeDeadzone - 0.004f) / 0.03f * 100).toInt()) {
             settings.eyeDeadzone = 0.004f + it / 100f * 0.03f
         })

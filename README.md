@@ -10,6 +10,18 @@ Kamerayla el hareketlerinden cihaz kontrolü. Tek proje, üç platform:
 
 Görüntüler cihazda işlenir (Google MediaPipe Hand Landmarker); hiçbir yere gönderilmez.
 
+## Telefon: sadece gözle kontrol (Alper AirTouch 1.7)
+
+Ayarlar → "Sadece gözle kontrol et". İlk açılışta tam ekran 9 noktalı kalibrasyon (kalite puanı gösterir, zayıfsa tekrarlar, kaydedilir); sonraki açılışlarda 1 noktalı hızlı merkezleme.
+
+| Göz | İşlem |
+|---|---|
+| 👀 Bir yere bak | İmleç oraya gider |
+| 😉 Sağ göz kısa kırp | Tıkla |
+| 😉 Sağ göz uzun kapalı (0.7 sn) | Sürükle (sol gözle taşı, sağ gözü açınca bırak) |
+| 😜 Sol göz kırp | Geri |
+| ⬇️ Alt / üst kenara bak | Kaydır |
+
 ## Göz kontrolü (Windows / Linux, 1.6)
 
 | Göz | İşlem |

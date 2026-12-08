@@ -47,6 +47,21 @@ class Settings(ctx: Context) {
         get() = p.getFloat("eyeDead", 0.012f)
         set(v) = p.edit().putFloat("eyeDead", v).apply()
 
+    /** Kayitli goz kalibrasyonu (3 model). */
+    var eyeCal: String
+        get() = p.getString("eyeCal", "") ?: ""
+        set(v) = p.edit().putString("eyeCal", v).apply()
+
+    /** Bir sonraki baslangicta tam kalibrasyon yap. */
+    var eyeCalNeeded: Boolean
+        get() = p.getBoolean("eyeCalNeeded", true)
+        set(v) = p.edit().putBoolean("eyeCalNeeded", v).apply()
+
+    /** Sag/sol goz ters algilaniyorsa. */
+    var eyeSwap: Boolean
+        get() = p.getBoolean("eyeSwap", false)
+        set(v) = p.edit().putBoolean("eyeSwap", v).apply()
+
     var gpu: Boolean
         get() = p.getBoolean("gpu", true)
         set(v) = p.edit().putBoolean("gpu", v).apply()
