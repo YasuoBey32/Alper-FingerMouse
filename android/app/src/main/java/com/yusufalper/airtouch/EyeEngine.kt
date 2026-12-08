@@ -382,9 +382,10 @@ class EyeEngine(private val settings: Settings) {
 
         // ---- Goz durumu ----
         val st = when {
+            // Tek goz kirparken diger goz de biraz kisilir: mutlak degil fark onemli
+            right > 0.45f && right - left > 0.25f -> "winkR"
+            left > 0.45f && left - right > 0.25f -> "winkL"
             right > CLOSED && left > CLOSED -> "both"
-            right > CLOSED && left < 0.45f && right - left > 0.3f -> "winkR"
-            left > CLOSED && right < 0.45f && left - right > 0.3f -> "winkL"
             bothOpen -> "open"
             else -> if (eyeState == "open") "mid" else eyeState
         }
