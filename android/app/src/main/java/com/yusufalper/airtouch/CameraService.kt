@@ -142,7 +142,7 @@ class CameraService : LifecycleService() {
             val s = Settings(this)
             eyeMode = s.eyeMode
             if (eyeMode) {
-                face = try { createFace(s.gpu) } catch (e: Exception) {
+                face = try { createFace(false) } catch (e: Exception) {
                     try { createFace(false) } catch (e2: Exception) {
                         AirBus.error("Goz modeli yuklenemedi: ${e2.message}"); null
                     }

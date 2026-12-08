@@ -75,6 +75,7 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
             if (l.isNotEmpty() && (state.progress > 0.05f || state.mode == "drag" || state.mode == "scroll" || state.paused || state.text.isNotEmpty()))
                 c.drawText(l, x, y - r - 14 * dp, big)
         }
+        if (!state.hand && !state.paused && state.text.isNotEmpty()) c.drawText(state.text, w / 2, h / 2, big)
         // Kose HUD: el iskeleti + FPS
         val hd = hand
         if (settings.showPreview && AirBus.running) {
