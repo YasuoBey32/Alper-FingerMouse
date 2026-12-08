@@ -131,7 +131,7 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
                 }
                 for (p in hd) c.drawCircle(left + p[0] * s, top + p[1] * s, 1.8f * dp, joint)
             }
-            c.drawText("${AirBus.fps.toInt()} fps  ${state.pose.name.lowercase()}", left + 6 * dp, top + s + 11 * dp, text)
+            c.drawText("${AirBus.fps.toInt()} fps  " + state.debug.ifEmpty { state.pose.name.lowercase() }, left + 6 * dp, top + s + 11 * dp, text)
         }
         val t = toast
         if (t != null && System.currentTimeMillis() < toastUntil) {

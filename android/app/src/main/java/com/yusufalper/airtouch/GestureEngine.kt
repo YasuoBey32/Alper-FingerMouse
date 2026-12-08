@@ -103,6 +103,7 @@ data class EngineState(
     val paused: Boolean = false,
     val text: String = "",      // goz modu: imlec ustu yazi (bossa poz etiketi)
     val title: String = "",     // kalibrasyon ekrani basligi
+    val debug: String = "",     // goz modu: kose HUD bilgisi
     val overall: Float = 0f,    // kalibrasyon toplam ilerleme
 )
 

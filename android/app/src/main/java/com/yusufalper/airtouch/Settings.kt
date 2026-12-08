@@ -62,6 +62,16 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("eyeSnap", true)
         set(v) = p.edit().putBoolean("eyeSnap", v).apply()
 
+    /** Imlec kaynagi: "head" (bas donusu, varsayilan) ya da "gaze" (saf goz bakisi, deneysel). */
+    var eyeCursor: String
+        get() = p.getString("eyeCursor", "head") ?: "head"
+        set(v) = p.edit().putString("eyeCursor", v).apply()
+
+    /** Bas modu hassasiyeti (carpan). */
+    var eyeHeadGain: Float
+        get() = p.getFloat("eyeHeadGain", 1f)
+        set(v) = p.edit().putFloat("eyeHeadGain", v).apply()
+
     /** Kenara bakinca kaydir. */
     var eyeEdgeScroll: Boolean
         get() = p.getBoolean("eyeEdgeScroll", true)

@@ -44,6 +44,7 @@ class EyeEngine(private val settings: Settings) {
         )
         // ozellikler: iris x, iris y, bas x, bas y, goz kapagi acikligi (asagi bakinca kapak iner)
         const val NF = 5
+        const val HEAD_GX = 3.6f; const val HEAD_GY = 5.0f
         val STD_FLOOR = floatArrayOf(0.02f, 0.015f, 0.06f, 0.06f, 0.03f)
         const val SWEEP = 9; const val SWEEP_MS = 5000L
         fun tgt(pt: Int): FloatArray = if (pt >= SWEEP) PTS[0] else PTS[pt]
@@ -157,7 +158,7 @@ class EyeEngine(private val settings: Settings) {
         models = if (parts.size == 3) Array(3) { decode(parts[it]) } else arrayOfNulls(3)
         // 1.7.0 kaydi (std tabani yok) gecersiz: yeniden kalibre et
         val haveModel = models.all { it != null && it.mean.size == NF }
-        phase = if (haveModel && !settings.eyeCalNeeded) "center" else "intro"
+        phase = if (headMode() || (haveModel && !settings.eyeCalNeeded)) "center" else "intro"
         phaseT = 0L; attempt = 0; samples.clear(); centerPred.clear(); biasX = 0f; biasY = 0f
     }
 
@@ -188,7 +189,19 @@ class EyeEngine(private val settings: Settings) {
         dragging = false; eyeState = "open"; fired = false; edgeSince = -1L
     }
 
+    /** Bas modu (varsayilan): imlec bas donusunu izler, kirpmalar gozden. Saf bakis ayarda (deneysel). */
+    private fun headMode() = settings.eyeCursor != "gaze"
+    private var n0x = 0f; private var n0y = 0f
+    private val hfx = OneEuro(1.0f, 6f); private val hfy = OneEuro(1.0f, 6f)
+
     private fun predict(feat: FloatArray, sel: Int): FloatArray? {
+        if (headMode()) {
+            val g = settings.eyeHeadGain
+            val x = 0.5f + (feat[5] - n0x) * HEAD_GX * g
+            val y = 0.5f + (feat[6] - n0y) * HEAD_GY * g
+            rawY = y
+            return floatArrayOf(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+        }
         val m = models[sel] ?: return null
         val p = m.predict(feats(feat, sel))
         rawY = p[1] + biasY
@@ -230,6 +243,14 @@ class EyeEngine(private val settings: Settings) {
     /** f: aynalanmis yuz noktalari (0..1) ya da null. */
     @Suppress("UNUSED_PARAMETER")
     fun update(f: List<FloatArray>?, blinkA: Float, blinkB: Float, t: Long, out: MutableList<Act>): EngineState {
+        val st = step(f, t, out)
+        val sw = settings.eyeSwap
+        val r = ((if (sw) b else a) * 100).toInt(); val l = ((if (sw) a else b) * 100).toInt()
+        val dbg = if (f == null) "yuz yok" else "sag %$r sol %$l " + if (headMode()) "bas" else "goz"
+        return st.copy(debug = dbg)
+    }
+
+    private fun step(f: List<FloatArray>?, t: Long, out: MutableList<Act>): EngineState {
         if (f == null || f.size < 478) {
             resetEyes(out); lastT = -1L; raw.forEach { it.reset() }
             val calibrating = phase != "ready"
@@ -300,13 +321,22 @@ class EyeEngine(private val settings: Settings) {
                 }
                 "center" -> {
                     if (phaseT >= CENTER_MS) {
-                        if (centerPred.size >= 5) {
+                        if (headMode() && centerPred.size >= 5) {
+                            n0x = centerPred.map { it[0] }.sorted()[centerPred.size / 2]
+                            n0y = centerPred.map { it[1] }.sorted()[centerPred.size / 2]
+                            cx = 0.5f; cy = 0.5f; hist.clear()
+                        } else if (centerPred.size >= 5) {
                             val mx = centerPred.map { it[0] }.sorted()[centerPred.size / 2]
                             val my = centerPred.map { it[1] }.sorted()[centerPred.size / 2]
                             biasX = (0.5f - mx).coerceIn(-0.35f, 0.35f); biasY = (0.5f - my).coerceIn(-0.35f, 0.35f)
                         }
                         phase = "ready"; fx.reset(); fy.reset(); out += Act.Haptic(20)
                     } else {
+                        if (headMode()) {
+                            if (phaseT > CENTER_SKIP) centerPred += floatArrayOf(feat[5], feat[6])
+                            return calib("Merkez", "Basini rahat tut, ortadaki noktaya bak",
+                                p = phaseT.toFloat() / CENTER_MS, target = true)
+                        }
                         if (phaseT > CENTER_SKIP && bothOpen) {
                             val m = models[SEL_BOTH]
                             if (m != null) centerPred += m.predict(feats(feat, SEL_BOTH))
@@ -330,14 +360,17 @@ class EyeEngine(private val settings: Settings) {
 
         // ---- Imlec: iki goz acikken iki gozle, surukleme sirasinda acik gozle ----
         val sel = when {
+            headMode() -> if (st == "both") -1 else SEL_BOTH
             bothOpen -> SEL_BOTH
             dragging && st == "winkR" -> if (swap) SEL_A else SEL_B // sag kapali: sol gozle takip
             else -> -1
         }
         if (sel >= 0) predict(feat, sel)?.let { p ->
-            val nx = fx.filter(p[0], t); val ny = fy.filter(p[1], t)
-            if (hypot(nx - cx, ny - cy) > settings.eyeDeadzone) { cx = nx; cy = ny }
-            if (sel == SEL_BOTH) { hist.addLast(TPoint(cx, cy, t)); while (hist.size > 20) hist.removeFirst() }
+            val hm = headMode()
+            val nx = if (hm) hfx.filter(p[0], t) else fx.filter(p[0], t)
+            val ny = if (hm) hfy.filter(p[1], t) else fy.filter(p[1], t)
+            if (hypot(nx - cx, ny - cy) > (if (hm) 0.003f else settings.eyeDeadzone)) { cx = nx; cy = ny }
+            if (bothOpen) { hist.addLast(TPoint(cx, cy, t)); while (hist.size > 20) hist.removeFirst() }
         }
         val stable = hist.lastOrNull { t - it.t > 180 } ?: hist.firstOrNull() ?: TPoint(cx, cy, t)
 

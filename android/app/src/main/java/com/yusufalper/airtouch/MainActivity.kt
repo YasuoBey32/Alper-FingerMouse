@@ -134,17 +134,23 @@ class MainActivity : AppCompatActivity() {
             else Toast.makeText(this, "Göz modunu açıp başlatınca kalibrasyon ekranı gelecek", Toast.LENGTH_LONG).show()
         })
         val eyeGuide = listOf(
-            "🎯  9 noktaya gözünle bak, sonra ortaya bakıp başını çevir" to "Kalibrasyon (kaydedilir, sonra 1 nokta merkezleme)",
+            "🎯  Saf göz bakışı modunda" to "9 nokta kalibrasyon (kalibrasyon butonu)",
             "🧲  Yeşil çerçeve" to "Tıklama o simgeye yapışır",
-            "👀  Bir yere bak" to "İmleç oraya gider",
+            "🙂  Kafanı hafifçe çevir / eğ" to "İmleç oraya gider (açılışta ortaya bak = merkez)",
             "😉  Sağ gözü kısa kırp" to "Tıkla / aç",
             "😉  Sağ gözü uzun kapalı tut (0.7 sn)" to "Sürükle: sol gözle taşı, sağ gözü açınca bırak",
             "😜  Sol gözü kırp" to "Geri",
-            "⬇️  Alt / üst kenara 1.2 sn bak" to "Aşağı / yukarı kaydır (ayardan kapatılır)",
-            "😑  İki gözü 1.5 sn kapat" to "Hızlı merkezleme (imleç kaydıysa)",
+            "⬇️  İmleci alt / üst kenarda 1.2 sn tut" to "Aşağı / yukarı kaydır (ayardan kapatılır)",
+            "😑  İki gözü 1.5 sn kapat" to "Yeniden merkezle (ortaya bak)",
             "😌  Normal göz kırpma" to "Sayılmaz",
         )
         for ((g, a2) in eyeGuide) root.addView(row(g, a2))
+        root.addView(slider("Kafa hassasiyeti (az = yavaş, çok = az kafa çevir)", ((settings.eyeHeadGain - 0.5f) / 2f * 100).toInt()) {
+            settings.eyeHeadGain = 0.5f + it / 100f * 2f
+        })
+        root.addView(switch("Saf göz bakışı (deneysel, isabet düşük)", settings.eyeCursor == "gaze") {
+            settings.eyeCursor = if (it) "gaze" else "head"
+        })
         root.addView(switch("Sağ / sol gözü ters çevir", settings.eyeSwap) { settings.eyeSwap = it })
         root.addView(switch("Mıknatıs: tıklamayı en yakın simgeye yapıştır", settings.eyeSnap) { settings.eyeSnap = it })
         root.addView(switch("Kenara bakınca kaydır", settings.eyeEdgeScroll) { settings.eyeEdgeScroll = it })
