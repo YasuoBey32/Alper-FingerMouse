@@ -84,6 +84,15 @@ class MainActivity : AppCompatActivity() {
         else refresh()
     }
 
+    private fun openRadar() {
+        // Kamera ayni anda tek yerde acilabilir: AirTouch calisiyorsa durdur
+        if (AirBus.running) {
+            CameraService.stop(this)
+            Toast.makeText(this, "Radar için AirTouch durduruldu", Toast.LENGTH_SHORT).show()
+        }
+        startActivity(Intent(this, RadarActivity::class.java))
+    }
+
     private fun openA11y() = startActivity(Intent(SysSettings.ACTION_ACCESSIBILITY_SETTINGS))
 
     // ---------------- Arayuz ----------------
@@ -104,6 +113,7 @@ class MainActivity : AppCompatActivity() {
         startBtn = button("") { toggle() }; root.addView(startBtn)
         status = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE); setPadding(0, (10 * dp).toInt(), 0, (18 * dp).toInt()) }
         root.addView(status)
+        root.addView(button("📡  Radar: insanları algıla (yaş / cinsiyet)") { openRadar() })
 
         root.addView(header("Hareketler"))
         val guide = listOf(
@@ -122,6 +132,15 @@ class MainActivity : AppCompatActivity() {
             "✊  Yumruk" to "Bekle (hiçbir şey yapma)",
         )
         for ((g, a) in guide) root.addView(row(g, a))
+
+        root.addView(header("📡  Radar modu"))
+        val radarGuide = listOf(
+            "👥  Kadrajdaki herkes" to "Ön ya da arka kamerada görünen tüm insanlar kutulanır",
+            "🧑  Yüz görünüyorsa" to "Tahmini yaş + erkek / kadın (yüzde kaç emin olduğuyla)",
+            "🛰  Alttaki radar" to "Her kişinin yönü ve tahmini uzaklığı (metre)",
+            "🔄  Sağ üst düğme" to "Ön / arka kamera değiştir",
+        )
+        for ((g, a) in radarGuide) root.addView(row(g, a))
 
         root.addView(header("👁  Göz modu (sadece gözle)"))
         root.addView(switch("Sadece gözle kontrol et (el yerine)", settings.eyeMode) {

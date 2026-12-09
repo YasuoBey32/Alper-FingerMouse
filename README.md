@@ -10,6 +10,15 @@ Kamerayla el hareketlerinden cihaz kontrolü. Tek proje, üç platform:
 
 Görüntüler cihazda işlenir (Google MediaPipe Hand Landmarker); hiçbir yere gönderilmez.
 
+## 📡 Radar modu (Alper AirTouch 1.10)
+
+Uygulamada **📡 Radar** düğmesi. Ön ya da arka kamerada görünen **herkesi** kutular; yüzü görünen kişi için **tahmini yaş** ve **erkek / kadın** (yüzde kaç emin olduğuyla) yazar. Altta radar yelpazesi her kişinin yönünü ve tahmini uzaklığını (metre) gösterir.
+
+- İnsan algılama: MediaPipe EfficientDet-Lite0 · Yüz: MediaPipe BlazeFace · Uzaktakiler için baş bölgesi büyütülüp yüz yeniden aranır
+- Yaş + cinsiyet: [shubham0204/Age-Gender_Estimation_TF-Android](https://github.com/shubham0204/Age-Gender_Estimation_TF-Android) modelleri (MIT, UTKFace). Tahmindir; ışık, açı ve makyajdan etkilenir, yaşlıları biraz genç gösterme eğilimi var.
+- Uzaklık kabaca yüz / boy genişliğinden hesaplanır (±%30).
+- Her şey cihazda; kare kaydedilmez, gönderilmez.
+
 ## Telefon: sadece gözle kontrol (Alper AirTouch 1.7)
 
 Ayarlar → "Sadece gözle kontrol et". İlk açılışta tam ekran 9 noktalı kalibrasyon (kalite puanı gösterir, zayıfsa tekrarlar, kaydedilir); sonraki açılışlarda 1 noktalı hızlı merkezleme.

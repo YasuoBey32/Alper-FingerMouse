@@ -90,6 +90,11 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("eyeSwap", false)
         set(v) = p.edit().putBoolean("eyeSwap", v).apply()
 
+    /** Radar modunda arka kamera (false = on kamera). */
+    var radarBack: Boolean
+        get() = p.getBoolean("radarBack", false)
+        set(v) = p.edit().putBoolean("radarBack", v).apply()
+
     var gpu: Boolean
         get() = p.getBoolean("gpu", true)
         set(v) = p.edit().putBoolean("gpu", v).apply()

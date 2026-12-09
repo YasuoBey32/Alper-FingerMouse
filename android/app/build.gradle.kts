@@ -11,8 +11,8 @@ android {
         applicationId = "com.yusufalper.airtouch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.9.2"
+        versionCode = 16
+        versionName = "1.10.0"
     }
 
     signingConfigs {
@@ -40,7 +40,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    androidResources { noCompress += "task" }
+    androidResources { noCompress += listOf("task", "tflite") }
     packaging { jniLibs { useLegacyPackaging = false } }
 }
 
@@ -54,6 +54,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("com.google.mediapipe:tasks-vision:0.10.33")
     implementation("androidx.annotation:annotation:1.9.1")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 }
 
 // El takip modelini derlemeden once assets'e indir
@@ -79,4 +80,24 @@ val fetchFaceModel by tasks.registering {
         }
     }
 }
-tasks.named("preBuild") { dependsOn(fetchModel, fetchFaceModel) }
+// Radar modelleri: insan algilama, yuz algilama, yas + cinsiyet
+val radarModels = mapOf(
+    "efficientdet_lite0.tflite" to "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
+    "blaze_face_short_range.tflite" to "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+    "age_model.tflite" to "https://raw.githubusercontent.com/shubham0204/Age-Gender_Estimation_TF-Android/master/app/src/main/assets/model_age_nonq.tflite",
+    "gender_model.tflite" to "https://raw.githubusercontent.com/shubham0204/Age-Gender_Estimation_TF-Android/master/app/src/main/assets/model_gender_nonq.tflite",
+)
+val fetchRadarModels by tasks.registering {
+    val dir = file("src/main/assets")
+    outputs.files(radarModels.keys.map { File(dir, it) })
+    doLast {
+        radarModels.forEach { (name, url) ->
+            val out = File(dir, name)
+            if (!out.exists() || out.length() < 100_000) {
+                dir.mkdirs()
+                uri(url).toURL().openStream().use { input -> out.outputStream().use { input.copyTo(it) } }
+            }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchModel, fetchFaceModel, fetchRadarModels) }
