@@ -11,8 +11,10 @@ android {
         applicationId = "com.yusufalper.airtouch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.10.0"
+        versionCode = 17
+        versionName = "1.11.0"
+        // Sadece ARM telefonlar: APK kuculur (emulator icin x86_64 gerekirse ekle)
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -55,6 +57,8 @@ dependencies {
     implementation("com.google.mediapipe:tasks-vision:0.10.33")
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    implementation("androidx.camera:camera-view:$camerax")
 }
 
 // El takip modelini derlemeden once assets'e indir
@@ -82,6 +86,8 @@ val fetchFaceModel by tasks.registering {
 }
 // Radar modelleri: insan algilama, yuz algilama, yas + cinsiyet
 val radarModels = mapOf(
+    "efficientdet_lite2.tflite" to "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite",
+    "genderage.onnx" to "https://huggingface.co/public-data/insightface/resolve/main/models/buffalo_l/genderage.onnx",
     "efficientdet_lite0.tflite" to "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
     "blaze_face_short_range.tflite" to "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
     "age_model.tflite" to "https://raw.githubusercontent.com/shubham0204/Age-Gender_Estimation_TF-Android/master/app/src/main/assets/model_age_nonq.tflite",

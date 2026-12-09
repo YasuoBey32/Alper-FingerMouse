@@ -10,14 +10,22 @@ Kamerayla el hareketlerinden cihaz kontrolü. Tek proje, üç platform:
 
 Görüntüler cihazda işlenir (Google MediaPipe Hand Landmarker); hiçbir yere gönderilmez.
 
-## 📡 Radar modu (Alper AirTouch 1.10)
+## 📡 Radar modu (Alper AirTouch 1.11)
 
-Uygulamada **📡 Radar** düğmesi. Ön ya da arka kamerada görünen **herkesi** kutular; yüzü görünen kişi için **tahmini yaş** ve **erkek / kadın** (yüzde kaç emin olduğuyla) yazar. Altta radar yelpazesi her kişinin yönünü ve tahmini uzaklığını (metre) gösterir.
+Ayarlar → **Radar modunu aç** (göz modu gibi aç/kapa). Açıkken **Başlat**, el kontrolü yerine radarı açar. Ön ya da arka kamerada görünen **herkesi** kutular ve numaralar; yüzü görünen kişi için **yaş (aralıkla)** ve **erkek / kadın** (yüzde kaç emin olduğuyla) yazar. Altta radar yelpazesi her kişinin yönünü ve tahmini uzaklığını gösterir; üst panelde anlık kişi sayısı, erkek/kadın sayısı, ortalama yaş ve toplam görülen kişi.
 
-- İnsan algılama: MediaPipe EfficientDet-Lite0 · Yüz: MediaPipe BlazeFace · Uzaktakiler için baş bölgesi büyütülüp yüz yeniden aranır
-- Yaş + cinsiyet: [shubham0204/Age-Gender_Estimation_TF-Android](https://github.com/shubham0204/Age-Gender_Estimation_TF-Android) modelleri (MIT, UTKFace). Tahmindir; ışık, açı ve makyajdan etkilenir, yaşlıları biraz genç gösterme eğilimi var.
-- Uzaklık kabaca yüz / boy genişliğinden hesaplanır (±%30).
-- Her şey cihazda; kare kaydedilmez, gönderilmez.
+| Özellik | Nasıl |
+|---|---|
+| İnsan algılama | MediaPipe EfficientDet-Lite2 (hassas) / Lite0 (hızlı), GPU varsa GPU |
+| Uzaktakiler | Gövdenin baş bölgesi büyütülüp yüz yeniden aranır · 1x/2x/5x ve iki parmakla zoom |
+| Yüz | MediaPipe BlazeFace + 6 nokta; gözler yatay olacak şekilde hizalanır |
+| Yaş + cinsiyet | InsightFace genderage + UTKFace modelleri birlikte (ensemble); sadece karşıdan bakan, yeterince büyük yüzden örnek alınır; kişi başına ağırlıklı medyan |
+| Takip | Kararlı kimlik (#numara), yumuşatılmış kutular |
+| Uzaklık | Göz arası mesafeden (~6.3 cm), yüz yoksa boydan |
+
+Tahmindir: ışık, açı, makyaj ve gözlük etkiler; çocuklarda yaş sapması büyüktür. Her şey cihazda; kare kaydedilmez, gönderilmez.
+
+Modeller: [InsightFace](https://github.com/deepinsight/insightface) genderage (MIT, kod; model ağırlıkları araştırma amaçlı lisanslı), [shubham0204/Age-Gender_Estimation_TF-Android](https://github.com/shubham0204/Age-Gender_Estimation_TF-Android) (MIT), MediaPipe (Apache 2.0).
 
 ## Telefon: sadece gözle kontrol (Alper AirTouch 1.7)
 

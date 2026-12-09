@@ -8,6 +8,7 @@ android/app/build/
 android/local.properties
 android/app/src/main/assets/*.task
 android/app/src/main/assets/*.tflite
+android/app/src/main/assets/*.onnx
 dist/
 build/
 *.spec

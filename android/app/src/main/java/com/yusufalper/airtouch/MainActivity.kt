@@ -52,10 +52,15 @@ class MainActivity : AppCompatActivity() {
         val cam = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         a11yBtn.text = if (a11yOn()) "✓ Erişilebilirlik izni verildi" else "1) Erişilebilirlik iznini aç"
         a11yBtn.isEnabled = !a11yOn()
-        startBtn.text = if (AirBus.running) "AirTouch'ı durdur" else "AirTouch'ı başlat"
+        startBtn.text = when {
+            AirBus.running -> "AirTouch'ı durdur"
+            settings.radarMode -> "📡 Radar'ı başlat"
+            else -> "AirTouch'ı başlat"
+        }
         val err = AirBus.lastError
         status.text = when {
             err != null && !AirBus.running -> "Hata: $err"
+            settings.radarMode && !AirBus.running -> "Radar modu açık. Başlat'a basınca kamera açılır, kadrajdaki herkes algılanır."
             !a11yOn() -> "Önce erişilebilirlik iznini aç: Ayarlar → Erişilebilirlik → Yüklü uygulamalar → AirTouch."
             !cam -> "Kamera izni gerekli."
             AirBus.running -> "Aktif. Uygulamadan çıkabilirsin; imleç her ekranda çalışır."
@@ -65,6 +70,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggle() {
         if (AirBus.running) { CameraService.stop(this); return }
+        if (settings.radarMode) { openRadar(); return }
         if (!a11yOn()) { openA11y(); return }
         val need = mutableListOf<String>()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
@@ -113,7 +119,6 @@ class MainActivity : AppCompatActivity() {
         startBtn = button("") { toggle() }; root.addView(startBtn)
         status = TextView(this).apply { textSize = 14f; setTextColor(Color.WHITE); setPadding(0, (10 * dp).toInt(), 0, (18 * dp).toInt()) }
         root.addView(status)
-        root.addView(button("📡  Radar: insanları algıla (yaş / cinsiyet)") { openRadar() })
 
         root.addView(header("Hareketler"))
         val guide = listOf(
@@ -133,14 +138,29 @@ class MainActivity : AppCompatActivity() {
         )
         for ((g, a) in guide) root.addView(row(g, a))
 
-        root.addView(header("📡  Radar modu"))
+        root.addView(header("📡  Radar modu (insan algılama)"))
+        root.addView(switch("Radar modunu aç (el kontrolü yerine)", settings.radarMode) {
+            settings.radarMode = it
+            if (it) {
+                if (AirBus.running) CameraService.stop(this)
+                openRadar()
+            }
+            refresh()
+        })
         val radarGuide = listOf(
-            "👥  Kadrajdaki herkes" to "Ön ya da arka kamerada görünen tüm insanlar kutulanır",
-            "🧑  Yüz görünüyorsa" to "Tahmini yaş + erkek / kadın (yüzde kaç emin olduğuyla)",
+            "👥  Kadrajdaki herkes" to "Ön ya da arka kamerada görünen tüm insanlar kutulanır, her birine numara verilir",
+            "🧑  Yüz görünüyorsa" to "Yaş (aralıkla) + erkek / kadın, yüzde kaç emin olduğuyla",
             "🛰  Alttaki radar" to "Her kişinin yönü ve tahmini uzaklığı (metre)",
-            "🔄  Sağ üst düğme" to "Ön / arka kamera değiştir",
+            "📊  Üst panel" to "Şu an kaç kişi, kaç erkek / kadın, ortalama yaş, toplam görülen",
+            "🤏  İki parmak / 1x 2x 5x" to "Yakınlaştır (uzaktakiler için)  ·  dokun = odakla",
+            "🔄  🔦  Sağ üst" to "Ön / arka kamera, fener",
         )
         for ((g, a) in radarGuide) root.addView(row(g, a))
+        root.addView(switch("Yaş / cinsiyet tahmini", settings.radarAttrs) { settings.radarAttrs = it })
+        root.addView(switch("Hassas uzak algılama (kapalı = daha hızlı)", settings.radarPrecise) { settings.radarPrecise = it })
+        root.addView(switch("Radar haritası", settings.radarMap) { settings.radarMap = it })
+        root.addView(switch("Uzaklığı göster", settings.radarDist) { settings.radarDist = it })
+        root.addView(switch("Arka kamerayla başla", settings.radarBack) { settings.radarBack = it })
 
         root.addView(header("👁  Göz modu (sadece gözle)"))
         root.addView(switch("Sadece gözle kontrol et (el yerine)", settings.eyeMode) {

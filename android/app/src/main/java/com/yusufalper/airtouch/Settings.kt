@@ -90,6 +90,29 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("eyeSwap", false)
         set(v) = p.edit().putBoolean("eyeSwap", v).apply()
 
+    /** Radar modu: Baslat'a basinca el kontrolu yerine insan algilama radari acilir. */
+    var radarMode: Boolean
+        get() = p.getBoolean("radarMode", false)
+        set(v) = p.edit().putBoolean("radarMode", v).apply()
+
+    /** Hassas (uzak) insan algilama: EfficientDet-Lite2. Kapaliysa Lite0 (daha hizli). */
+    var radarPrecise: Boolean
+        get() = p.getBoolean("radarPrecise", true)
+        set(v) = p.edit().putBoolean("radarPrecise", v).apply()
+
+    /** Yas / cinsiyet tahmini. */
+    var radarAttrs: Boolean
+        get() = p.getBoolean("radarAttrs", true)
+        set(v) = p.edit().putBoolean("radarAttrs", v).apply()
+
+    var radarMap: Boolean
+        get() = p.getBoolean("radarMap", true)
+        set(v) = p.edit().putBoolean("radarMap", v).apply()
+
+    var radarDist: Boolean
+        get() = p.getBoolean("radarDist", true)
+        set(v) = p.edit().putBoolean("radarDist", v).apply()
+
     /** Radar modunda arka kamera (false = on kamera). */
     var radarBack: Boolean
         get() = p.getBoolean("radarBack", false)
