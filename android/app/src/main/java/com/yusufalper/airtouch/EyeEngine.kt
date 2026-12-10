@@ -74,7 +74,7 @@ class EyeEngine(private val settings: EyeSettings) {
         const val SWEEP = 6; const val SWEEP_MS = 3500L
         // Sabitleme: bakis bir noktada dururken imlec titremez (son ~0.45 sn ortalamasi);
         // SACCADE'den uzaga 2 kare ust uste bakilirsa imlec aninda oraya atlar
-        const val FIX_N = 18; const val SACCADE = 0.11f
+        const val FIX_N = 60; const val FIX_MS = 600L; const val SACCADE = 0.11f  // sabitleme penceresi zamana bagli: FPS artinca titreme artmasin
         const val NRAW = 12
         fun tgt(pt: Int): FloatArray = if (pt >= SWEEP) PTS[0] else PTS[pt]
         const val RECENTER_HOLD = 2000L
@@ -217,7 +217,7 @@ class EyeEngine(private val settings: EyeSettings) {
     var lastCalErr = 9f; private set
     var lastCalSkip = 0; private set
     // Sabitleme (fiksasyon) filtresi
-    private val fixBuf = ArrayDeque<FloatArray>(); private var fixOut = 0; private var fixPend: FloatArray? = null
+    private val fixBuf = ArrayDeque<FloatArray>(); private val fixT = ArrayDeque<Long>(); private var fixOut = 0; private var fixPend: FloatArray? = null
     private val fx = OneEuro(0.35f, 3f); private val fy = OneEuro(0.35f, 3f)
     private var paused = false
     private var cx = 0.5f; private var cy = 0.5f
@@ -283,7 +283,7 @@ class EyeEngine(private val settings: EyeSettings) {
     private fun resetEyes(out: MutableList<Act>) {
         if (dragging) out += Act.DragEnd(cx, cy)
         dragging = false; eyeState = "open"; fired = false; edgeSince = -1L; closedSince = -1L
-        fixBuf.clear(); fixOut = 0; fixPend = null
+        fixBuf.clear(); fixT.clear(); fixOut = 0; fixPend = null
         histA.clear(); histB.clear()
     }
 
@@ -311,24 +311,29 @@ class EyeEngine(private val settings: EyeSettings) {
      * Fiksasyon filtresi: goz bir yere bakarken mikro titreme ve olcum gurultusu ortalamayla yok edilir
      * (imlec sabit durur); bakis uzaga sicrayinca (sakkad) 2 karede yeni noktaya gecer (gecikme yok).
      */
-    private fun fixation(p: FloatArray): FloatArray {
-        if (fixBuf.isEmpty()) { fixBuf.addLast(p); return p }
+    private fun fixAdd(p: FloatArray, t: Long) {
+        fixBuf.addLast(p); fixT.addLast(t)
+        while (fixBuf.size > FIX_N || (fixBuf.size > 6 && t - fixT.first() > FIX_MS)) { fixBuf.removeFirst(); fixT.removeFirst() }
+    }
+
+    private fun fixation(p: FloatArray, t: Long): FloatArray {
+        if (fixBuf.isEmpty()) { fixAdd(p, t); return p }
         val m = fixMean()
         if (hypot(p[0] - m[0], p[1] - m[1]) > SACCADE) {
             val pend = fixPend
             fixOut++
             if (fixOut >= 2 && pend != null) {
                 // Yeni fiksasyon: hareket hala suruyorsa sadece son nokta, durduysa son iki nokta
-                fixBuf.clear()
-                if (hypot(p[0] - pend[0], p[1] - pend[1]) < SACCADE) fixBuf.addLast(pend)
-                fixBuf.addLast(p); fixOut = 0; fixPend = null
+                fixBuf.clear(); fixT.clear()
+                if (hypot(p[0] - pend[0], p[1] - pend[1]) < SACCADE) fixAdd(pend, t - 1)
+                fixAdd(p, t); fixOut = 0; fixPend = null
                 return fixMean()
             }
             fixPend = p
             return m
         }
         fixOut = 0; fixPend = null
-        fixBuf.addLast(p); while (fixBuf.size > FIX_N) fixBuf.removeFirst()
+        fixAdd(p, t)
         return fixMean()
     }
 
@@ -553,7 +558,7 @@ class EyeEngine(private val settings: EyeSettings) {
         val settling = t < settleUntil && !headMode() && !dragging
         if (sel >= 0 && !settling && !(asym && !dragging && !headMode())) predict(feat, sel)?.let { p ->
             val hm = headMode()
-            val q = if (hm) floatArrayOf(hfx.filter(p[0], t), hfy.filter(p[1], t)) else fixation(p)
+            val q = if (hm) floatArrayOf(hfx.filter(p[0], t), hfy.filter(p[1], t)) else fixation(p, t)
             val nx = q[0]; val ny = q[1]
             if (hypot(nx - cx, ny - cy) > (if (hm) 0.003f else settings.eyeDeadzone)) { cx = nx; cy = ny }
             if (bothOpen) { hist.addLast(TPoint(cx, cy, t)); while (hist.size > 20) hist.removeFirst() }

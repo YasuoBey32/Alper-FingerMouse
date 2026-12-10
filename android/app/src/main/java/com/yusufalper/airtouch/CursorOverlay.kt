@@ -123,7 +123,7 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
         val hd = hand
         if (settings.showPreview && AirBus.running) {
             val s = 92 * dp; val left = w - s - 10 * dp; val top = 40 * dp
-            c.drawRoundRect(left, top, left + s, top + s + 16 * dp, 12 * dp, 12 * dp, hud)
+            c.drawRoundRect(left, top, left + s, top + s, 12 * dp, 12 * dp, hud)
             if (hd != null) {
                 for (i in bones.indices step 2) {
                     val a = hd[bones[i]]; val b = hd[bones[i + 1]]
@@ -131,7 +131,16 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
                 }
                 for (p in hd) c.drawCircle(left + p[0] * s, top + p[1] * s, 1.8f * dp, joint)
             }
-            c.drawText("${AirBus.fps.toInt()} fps ${AirBus.procMs.toInt()}ms" + (if (AirBus.far) " uzak  " else "  ") + state.debug.ifEmpty { state.pose.name.lowercase() }, left + 6 * dp, top + s + 11 * dp, text)
+            // Iki satir, ekrana sigacak sekilde (sag kenarda kesilmesin)
+            val l1 = "${AirBus.fps.toInt()} fps  ${AirBus.procMs.toInt()}ms  model ${AirBus.modelMs.toInt()}ms"
+            val l2 = (if (AirBus.far) "uzak · " else "") + AirBus.delegate + " · " + state.debug.ifEmpty { state.pose.name.lowercase() }
+            for ((i, ln) in listOf(l1, l2).withIndex()) {
+                val tw = text.measureText(ln)
+                val tx = minOf(left + 6 * dp, w - 4 * dp - tw).coerceAtLeast(4 * dp)
+                val ty = top + s + (13 + 15 * i) * dp
+                c.drawRoundRect(tx - 4 * dp, ty - 12 * dp, tx + tw + 4 * dp, ty + 4 * dp, 6 * dp, 6 * dp, hud)
+                c.drawText(ln, tx, ty, text)
+            }
         }
         val t = toast
         if (t != null && System.currentTimeMillis() < toastUntil) {

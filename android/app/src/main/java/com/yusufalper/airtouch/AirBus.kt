@@ -18,6 +18,8 @@ object AirBus {
     @Volatile var fps = 0f
     @Volatile var procMs = 0f
     @Volatile var far = false
+    @Volatile var modelMs = 0f
+    @Volatile var delegate = ""
     @Volatile var lastError: String? = null
     var statusListener: (() -> Unit)? = null
 
