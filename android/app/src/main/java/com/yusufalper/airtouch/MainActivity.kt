@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(build())
         AirBus.statusListener = { runOnUiThread { refresh() } }
         if (intent?.getBooleanExtra("toggle", false) == true) toggle()
+        if (intent?.getBooleanExtra("radar", false) == true) openRadar()
     }
 
     override fun onNewIntent(intent: Intent) {

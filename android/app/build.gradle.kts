@@ -14,7 +14,7 @@ android {
         versionCode = 17
         versionName = "1.11.0"
         // Sadece ARM telefonlar: APK kuculur (emulator icin x86_64 gerekirse ekle)
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk { abiFilters += (System.getenv("AIRTOUCH_ABIS") ?: "arm64-v8a,armeabi-v7a").split(",") }
     }
 
     signingConfigs {
