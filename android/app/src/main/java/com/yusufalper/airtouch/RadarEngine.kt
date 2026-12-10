@@ -353,11 +353,11 @@ class RadarEngine(ctx: Context, precise: Boolean, useOnnx: Boolean = true) : Clo
 
     /** (yas, erkek logit). */
     private fun infer(frame: Bitmap, f: Face): Pair<Float, Float>? {
-        // 1) InsightFace genderage: kutunun 1.5 kati, 96x96, 0..255 RGB, NCHW
+        // 1) InsightFace genderage: kutunun 1.8 kati (BlazeFace kutusuyla en iyi sonuc), 96x96, 0..255 RGB, NCHW
         val net = gaNet; val env = ortEnv
         var gaAge = -1f; var gaMale = 0f
         if (net != null && env != null) {
-        val ga = aligned(frame, f, 1.5f, 96) ?: return null
+        val ga = aligned(frame, f, 1.8f, 96) ?: return null
         val px = IntArray(96 * 96)
         ga.getPixels(px, 0, 96, 0, 0, 96, 96)
         gaIn.rewind()
@@ -391,8 +391,10 @@ class RadarEngine(ctx: Context, precise: Boolean, useOnnx: Boolean = true) : Clo
             f.box.left, f.box.top, f.box.right, f.box.bottom,
             f.kp?.take(6)?.joinToString(",") { "%.0f".format(it) } ?: "-", gaAge, gaMale, utkAge, pm)
         if (gaAge < 0f) return utkAge.coerceIn(1f, 95f) to utkMale
-        val age = ((gaAge + utkAge) / 2f).coerceIn(1f, 95f)
-        val male = 0.4f * gaMale.coerceIn(-8f, 8f) + 0.25f * utkMale
+        // Kalibrasyon (10 gercek fotograf, emulator testi): yas 0.6 InsightFace + 0.4 UTK,
+        // cinsiyette InsightFace 10/10 dogru, UTK 2 hata -> cinsiyet sadece InsightFace
+        val age = (0.6f * gaAge + 0.4f * utkAge).coerceIn(1f, 95f)
+        val male = 0.6f * gaMale.coerceIn(-8f, 8f)
         return age to male
     }
 
