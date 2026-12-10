@@ -36,6 +36,8 @@ class MainActivity : AppCompatActivity() {
         settings = Settings(this)
         setContentView(build())
         AirBus.statusListener = { runOnUiThread { refresh() } }
+        CrashLog.install(this)
+        CrashLog.showIfAny(this)
         if (intent?.getBooleanExtra("toggle", false) == true) toggle()
         if (intent?.getBooleanExtra("radar", false) == true) openRadar()
     }

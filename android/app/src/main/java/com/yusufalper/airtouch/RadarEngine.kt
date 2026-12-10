@@ -40,7 +40,7 @@ import kotlin.math.sqrt
  *  - Yuz + 6 nokta: MediaPipe BlazeFace short range (+ uzaktakiler icin bas bolgesi buyutulup tekrar aranir)
  *  - Yas + cinsiyet: InsightFace genderage (MIT) + shubham0204 UTKFace modelleri (MIT), birlesik (ensemble)
  */
-class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
+class RadarEngine(ctx: Context, precise: Boolean, useOnnx: Boolean = true) : Closeable {
 
     data class Seen(
         val id: Int,
@@ -78,8 +78,8 @@ class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
     private val faceDet: FaceDetector
     private val ageNet: Interpreter
     private val genNet: Interpreter
-    private val ortEnv = OrtEnvironment.getEnvironment()
-    private val gaNet: OrtSession
+    private val ortEnv: OrtEnvironment? = if (useOnnx) try { OrtEnvironment.getEnvironment() } catch (e: Throwable) { null } else null
+    private val gaNet: OrtSession?
     private val ageIn = ByteBuffer.allocateDirect(200 * 200 * 3 * 4).order(ByteOrder.nativeOrder())
     private val genIn = ByteBuffer.allocateDirect(128 * 128 * 3 * 4).order(ByteOrder.nativeOrder())
     private val gaIn = FloatBuffer.allocate(3 * 96 * 96)
@@ -104,10 +104,12 @@ class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
         )
         ageNet = Interpreter(map(ctx, "age_model.tflite"), Interpreter.Options().setNumThreads(2))
         genNet = Interpreter(map(ctx, "gender_model.tflite"), Interpreter.Options().setNumThreads(2))
-        gaNet = ortEnv.createSession(
-            ctx.assets.open("genderage.onnx").use { it.readBytes() },
-            OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }
-        )
+        gaNet = if (!useOnnx) null else try {
+            ortEnv.createSession(
+                ctx.assets.open("genderage.onnx").use { it.readBytes() },
+                OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }
+            )
+        } catch (e: Throwable) { null }
     }
 
     private fun createObj(ctx: Context, model: String): ObjectDetector {
@@ -120,7 +122,8 @@ class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
                 .setCategoryAllowlist(listOf("person"))
                 .build()
         )
-        return try { make(Delegate.GPU) } catch (e: Throwable) { make(Delegate.CPU) }
+        // GPU delegate bazi cihazlarda native cokme yapiyor: sadece CPU (XNNPACK) kullan
+        return make(Delegate.CPU)
     }
 
     private fun map(ctx: Context, name: String): MappedByteBuffer =
@@ -171,7 +174,7 @@ class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
         var crops = 0
         for (c in cands) {
             val b = c.body ?: continue
-            if (c.face == null && crops < 8 && b.height() > 50f) { c.face = headSearch(frame, b); crops++ }
+            if (c.face == null && crops < 3 && b.height() > 50f) { c.face = headSearch(frame, b); crops++ }
         }
         for (i in faces.indices) if (!used[i]) cands += Cand(null, faces[i])
 
@@ -348,6 +351,9 @@ class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
     /** (yas, erkek logit). */
     private fun infer(frame: Bitmap, f: Face): Pair<Float, Float>? {
         // 1) InsightFace genderage: kutunun 1.5 kati, 96x96, 0..255 RGB, NCHW
+        val net = gaNet; val env = ortEnv
+        var gaAge = -1f; var gaMale = 0f
+        if (net != null && env != null) {
         val ga = aligned(frame, f, 1.5f, 96) ?: return null
         val px = IntArray(96 * 96)
         ga.getPixels(px, 0, 96, 0, 0, 96, 96)
@@ -357,14 +363,14 @@ class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
             for (p in px) gaIn.put(((p shr sh) and 0xFF).toFloat())
         }
         gaIn.rewind()
-        var gaAge = 0f; var gaMale = 0f
-        OnnxTensor.createTensor(ortEnv, gaIn, longArrayOf(1, 3, 96, 96)).use { t ->
-            gaNet.run(mapOf(gaNet.inputNames.first() to t)).use { r ->
+        OnnxTensor.createTensor(env, gaIn, longArrayOf(1, 3, 96, 96)).use { t ->
+            net.run(mapOf(net.inputNames.first() to t)).use { r ->
                 @Suppress("UNCHECKED_CAST")
                 val o = (r[0].value as Array<FloatArray>)[0]
                 gaMale = o[1] - o[0]              // [kadin, erkek] logit farki
                 gaAge = o[2] * 100f
             }
+        }
         }
         // 2) UTKFace modelleri: siki yuz kirpintisi
         val tight = aligned(frame, f, 1.0f, 200) ?: return null
@@ -378,6 +384,7 @@ class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
         val pm = (go[0][0] / max(1e-6f, go[0][0] + go[0][1])).coerceIn(0.02f, 0.98f)
         val utkMale = kotlin.math.ln(pm / (1f - pm))
 
+        if (gaAge < 0f) return utkAge.coerceIn(1f, 95f) to utkMale
         val age = ((gaAge + utkAge) / 2f).coerceIn(1f, 95f)
         val male = 0.4f * gaMale.coerceIn(-8f, 8f) + 0.25f * utkMale
         return age to male
@@ -397,6 +404,6 @@ class RadarEngine(ctx: Context, precise: Boolean) : Closeable {
     }
 
     override fun close() {
-        objDet.close(); faceDet.close(); ageNet.close(); genNet.close(); gaNet.close()
+        objDet.close(); faceDet.close(); ageNet.close(); genNet.close(); gaNet?.close()
     }
 }

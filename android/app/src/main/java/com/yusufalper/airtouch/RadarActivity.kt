@@ -53,6 +53,7 @@ class RadarActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         settings = Settings(this)
         front = !settings.radarBack
@@ -69,17 +70,26 @@ class RadarActivity : AppCompatActivity() {
             bottomInset = 64 * dp
         }
         setContentView(layout())
-        val precise = settings.radarPrecise
+        // Guvenli baslatma: onceki acilista model yuklenirken uygulama kapandiysa
+        // (native cokme) bu sefer en sade ayarla ac.
+        val guard = getSharedPreferences("radar_guard", MODE_PRIVATE)
+        val safe = guard.getBoolean("initPending", false)
+        val precise = settings.radarPrecise && !safe
+        val attrs = settings.radarAttrs
         executor.execute {
+            guard.edit().putBoolean("initPending", true).commit()
             engine = try {
-                RadarEngine(this, precise).also { it.attributes = settings.radarAttrs }
+                RadarEngine(this, precise, useOnnx = !safe).also { it.attributes = attrs }
             } catch (e: Throwable) {
-                // Hassas model acilamazsa hizli modele dus
-                try { RadarEngine(this, false).also { it.attributes = settings.radarAttrs } } catch (e2: Throwable) {
+                try { RadarEngine(this, false, useOnnx = false).also { it.attributes = attrs } } catch (e2: Throwable) {
                     runOnUiThread { view.status = "Model yüklenemedi: ${e2.message}" }; null
                 }
             }
-            if (engine != null) runOnUiThread { view.status = null }
+            guard.edit().putBoolean("initPending", false).commit()
+            if (engine != null) runOnUiThread {
+                view.status = if (safe) "Güvenli mod (önceki açılış kapandı)" else null
+                if (safe) view.postDelayed({ view.status = null }, 3000)
+            }
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) bind()
         else ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 2)
