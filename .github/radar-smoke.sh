@@ -46,8 +46,10 @@ adb shell settings put secure enabled_accessibility_services $P/$P.GestureAccess
 adb shell settings put secure accessibility_enabled 1
 adb shell am force-stop $P; sleep 1
 adb shell am start -n $P/.MainActivity; sleep 4
-findSw() { # $1 metin: bulana kadar asagi kaydir, "x y checked" yazar
-  for k in $(seq 1 12); do
+findSw() { # $1 metin: once en uste cik, sonra bulana kadar asagi kaydir, "x y checked" yazar
+  WH=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); W=${WH%x*}; H=${WH#*x}
+  for k in 1 2 3 4 5 6 7 8; do adb shell input swipe $((W/2)) $((H/4)) $((W/2)) $((H*3/4)) 150; done; sleep 1
+  for k in $(seq 1 14); do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null 2>&1
     r=$(python3 -c "
 import re
@@ -74,8 +76,20 @@ r=$(findSw "Radar modunu aç"); set -- $r; [ "$3" = false ] && echo "T3 tekrar g
 adb shell am force-stop $P; sleep 1; adb shell am start -n $P/.MainActivity; sleep 4
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml smoke/ui3.xml >/dev/null 2>&1
 grep -q "Göz modunu başlat" smoke/ui3.xml && echo "T3 Baslat dugmesi goz modunu gosteriyor: OK" >> smoke/summary.txt || { echo "T3 Baslat dugmesi yanlis: HATA" >> smoke/summary.txt; fail=1; }
+SB=$(python3 -c "
+import re
+s=open('smoke/ui3.xml',encoding='utf-8').read()
+for m in re.finditer(r'<node [^>]*>',s):
+  n=m.group(0)
+  if 'Göz modunu başlat' in n:
+    x1,y1,x2,y2=map(int,re.search(r'bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n).groups()); print((x1+x2)//2,(y1+y2)//2); break")
+# uiautomator erisilebilirlik servislerini kapatir: yeniden ac, artik uiautomator kullanma
+adb shell settings put secure enabled_accessibility_services $P/$P.GestureAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+sleep 5
+adb shell dumpsys accessibility | grep -q "GestureAccessibilityService" && echo "T3 erisilebilirlik servisi bagli: OK" >> smoke/summary.txt || echo "T3 erisilebilirlik servisi bagli degil (bilgi)" >> smoke/summary.txt
 adb logcat -c
-tapText "Göz modunu başlat"; sleep 15
+adb shell input tap $SB; sleep 15
 adb shell screencap -p /sdcard/c.png; adb pull /sdcard/c.png smoke/t3_eye.png
 adb shell dumpsys activity services $P | grep -q CameraService && echo "T3 goz modu servisi calisiyor: OK" >> smoke/summary.txt || { echo "T3 goz servisi yok: HATA" >> smoke/summary.txt; fail=1; }
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml smoke/ui4.xml >/dev/null 2>&1
