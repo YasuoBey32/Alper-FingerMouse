@@ -38,13 +38,14 @@ class MainActivity : AppCompatActivity() {
         AirBus.statusListener = { runOnUiThread { refresh() } }
         CrashLog.install(this)
         CrashLog.showIfAny(this)
-        if (intent?.getBooleanExtra("toggle", false) == true) toggle()
-        if (intent?.getBooleanExtra("radar", false) == true) openRadar()
+        // Ekstralari sadece ilk acilista isle (dondurme/katlama ile yeniden olusunca tekrar tetiklenmesin)
+        if (savedInstanceState == null) handleExtras(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("toggle", false)) toggle()
+        setIntent(intent)
+        handleExtras(intent)
     }
 
     override fun onResume() { super.onResume(); refresh() }
@@ -93,14 +94,24 @@ class MainActivity : AppCompatActivity() {
         else refresh()
     }
 
+    private fun handleExtras(i: Intent?) {
+        if (i == null) return
+        val toggleReq = i.getBooleanExtra("toggle", false)
+        val radarReq = i.getBooleanExtra("radar", false)
+        i.removeExtra("toggle"); i.removeExtra("radar")
+        if (toggleReq) toggle()
+        if (radarReq) openRadar()
+    }
+
     private fun openRadar() {
         // Kamera ayni anda tek yerde acilabilir: AirTouch calisiyorsa durdur
         if (AirBus.running) {
             CameraService.stop(this)
             Toast.makeText(this, "Radar için AirTouch durduruldu", Toast.LENGTH_SHORT).show()
         }
-        startActivity(Intent(this, RadarActivity::class.java)
-            .putExtra("selftest", intent?.getBooleanExtra("selftest", false) == true))
+        val selfTest = intent?.getBooleanExtra("selftest", false) == true
+        intent?.removeExtra("selftest")
+        startActivity(Intent(this, RadarActivity::class.java).putExtra("selftest", selfTest))
     }
 
     private fun openA11y() = startActivity(Intent(SysSettings.ACTION_ACCESSIBILITY_SETTINGS))

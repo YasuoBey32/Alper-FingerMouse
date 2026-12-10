@@ -268,8 +268,8 @@ class RadarActivity : AppCompatActivity() {
             val line = "${f.name} kisi=${res.size} ${ms}ms/kare " + res.joinToString(" | ") {
                 "#${it.id} yas=%.1f±%.1f erkek=%.2f ornek=${it.samples} yuz=${it.face != null} m=%.1f".format(it.age, it.ageSpread, it.male, it.dist)
             }
-            android.util.Log.i("RADARTEST", line)
-            out.append(line).append('\n')
+            android.util.Log.i("RADARTEST", line + " DBG " + eng.debug)
+            out.append(line).append(" DBG ").append(eng.debug).append('\n')
         }
         java.io.File(dir, "results.txt").writeText(out.toString())
         android.util.Log.i("RADARTEST", "DONE")

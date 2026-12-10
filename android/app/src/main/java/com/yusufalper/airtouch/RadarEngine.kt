@@ -92,6 +92,8 @@ class RadarEngine(ctx: Context, precise: Boolean, useOnnx: Boolean = true) : Clo
     @Volatile var stats = Stats(0, 0, 0, -1f, 0)
         private set
     @Volatile var attributes = true
+    /** Son yas/cinsiyet cikarimi (test icin). */
+    @Volatile var debug = ""
 
     init {
         objDet = createObj(ctx, if (precise) "efficientdet_lite2.tflite" else "efficientdet_lite0.tflite")
@@ -261,7 +263,7 @@ class RadarEngine(ctx: Context, precise: Boolean, useOnnx: Boolean = true) : Clo
             val ex = (kp[0] + kp[2]) / 2f; val ed = hypot(kp[2] - kp[0], kp[3] - kp[1])
             if (ed > 1f) {
                 val yaw = abs(kp[4] - ex) / ed            // burun goz ortasindan ne kadar kaymis
-                if (yaw > 0.45f) return 0f
+                if (yaw > 0.6f) return 0f
                 q *= (1f - yaw)
             }
         }
@@ -385,6 +387,9 @@ class RadarEngine(ctx: Context, precise: Boolean, useOnnx: Boolean = true) : Clo
         val pm = (go[0][0] / max(1e-6f, go[0][0] + go[0][1])).coerceIn(0.02f, 0.98f)
         val utkMale = kotlin.math.ln(pm / (1f - pm))
 
+        debug = "box=%.0f,%.0f,%.0f,%.0f kp=%s ga=%.1f,%.2f utk=%.1f,%.3f".format(
+            f.box.left, f.box.top, f.box.right, f.box.bottom,
+            f.kp?.take(6)?.joinToString(",") { "%.0f".format(it) } ?: "-", gaAge, gaMale, utkAge, pm)
         if (gaAge < 0f) return utkAge.coerceIn(1f, 95f) to utkMale
         val age = ((gaAge + utkAge) / 2f).coerceIn(1f, 95f)
         val male = 0.4f * gaMale.coerceIn(-8f, 8f) + 0.25f * utkMale

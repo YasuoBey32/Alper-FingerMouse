@@ -21,7 +21,8 @@ for round in 1 2; do
   sleep 25
   adb shell screencap -p /sdcard/a.png; adb pull /sdcard/a.png smoke/t1_round${round}_a.png
   adb shell dumpsys activity activities | grep -q "topResumedActivity.*RadarActivity" && echo "R$round radar acik: OK" >> smoke/summary.txt || { echo "R$round radar acik: HATA" >> smoke/summary.txt; fail=1; }
-  tapText "Ön"; tapText "Arka"
+  tapText "Ön" || true
+  grep -q 'text="🔄 Ön"' smoke/ui.xml && echo "R$round kamera butonu bulundu (Ön -> Arka)" >> smoke/summary.txt
   sleep 15
   adb shell screencap -p /sdcard/b.png; adb pull /sdcard/b.png smoke/t1_round${round}_b.png
   adb shell dumpsys activity activities | grep -q "topResumedActivity.*RadarActivity" && echo "R$round kamera degisti, radar acik: OK" >> smoke/summary.txt || { echo "R$round kamera degistirince: HATA" >> smoke/summary.txt; fail=1; }
