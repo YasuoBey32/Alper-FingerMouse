@@ -252,7 +252,7 @@ class RadarActivity : AppCompatActivity() {
         }
     }
 
-    /** Test: files/selftest/*.jpg uzerinde motoru calistirir, sonucu loga ve results.txt'ye yazar. */
+    /** Test: files/selftest icindeki jpg dosyalari uzerinde motoru calistirir, sonucu loga ve results.txt'ye yazar. */
     private fun selfTest(eng: RadarEngine) {
         val dir = getExternalFilesDir("selftest") ?: return
         val out = StringBuilder()
