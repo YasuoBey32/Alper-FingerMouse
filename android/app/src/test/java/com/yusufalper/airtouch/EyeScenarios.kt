@@ -7,7 +7,7 @@ import kotlin.random.Random
 class FakeEyeSettings(
     override var eyeCal: String = "",
     override var eyeCalNeeded: Boolean = true,
-    override val eyeCursor: String = "head",
+    override var eyeCursor: String = "head",
     override val eyeHeadGain: Float = 1f,
     override val eyeHGain: Float = 1.05f,
     override val eyeVGain: Float = 1.15f,
@@ -23,10 +23,14 @@ class FakeEyeSettings(
  * _m = aynali. Aynali uygulama karesinde: X_winkL = SAG goz kirpma, X_winkL_m = SOL goz kirpma.
  */
 object EyeScenarios {
-    fun load(text: String): Map<String, List<FloatArray>> = text.lines().filter { it.isNotBlank() }.associate { line ->
-        val p = line.trim().split(" ")
+    class Frame(val pts: List<FloatArray>, val bs: FloatArray)
+
+    fun load(text: String): Map<String, Frame> = text.lines().filter { it.isNotBlank() }.associate { line ->
+        val halves = line.trim().split(" | ")
+        val p = halves[0].split(" ")
         val v = p.drop(1).map { it.toFloat() }
-        p[0] to List(v.size / 2) { floatArrayOf(v[2 * it], v[2 * it + 1]) }
+        val bs = if (halves.size > 1) halves[1].split(" ").map { it.toFloat() }.toFloatArray() else FloatArray(8)
+        p[0] to Frame(List(v.size / 2) { floatArrayOf(v[2 * it], v[2 * it + 1]) }, bs)
     }
 
     class Run(val acts: List<Act>, val last: EngineState, val xs: List<Float>, val ys: List<Float>) {
@@ -40,36 +44,100 @@ object EyeScenarios {
     }
 
     /** seq: (kare adi ya da null = yuz yok, sure ms) */
-    fun run(frames: Map<String, List<FloatArray>>, seq: List<Pair<String?, Int>>, s: EyeSettings = FakeEyeSettings(), seed: Int = 1, noise: Float = 1f): Run {
-        val eng = EyeEngine(s); val rnd = Random(seed)
-        val acts = ArrayList<Act>(); var t = 1000L; var last = EngineState()
-        val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
-        for ((name, ms) in seq) {
-            val base = name?.let { frames[it] ?: error("kare yok: $it") }
-            var el = 0
-            while (el < ms) {
-                val f = base?.let { b ->
-                    val sx = (rnd.nextFloat() - 0.5f) * 0.002f * noise; val sy = (rnd.nextFloat() - 0.5f) * 0.002f * noise
-                    b.map { floatArrayOf(it[0] + sx + (rnd.nextFloat() - 0.5f) * 0.0025f * noise, it[1] + sy + (rnd.nextFloat() - 0.5f) * 0.0025f * noise) }
+    /** Ayni motoru birden cok adimda surmek icin. */
+    class Driver(val eng: EyeEngine, seed: Int, val noise: Float) {
+        val rnd = Random(seed); var t = 1000L
+        fun go(frames: Map<String, Frame>, seq: List<Pair<String?, Int>>): Run {
+            val acts = ArrayList<Act>(); var last = EngineState()
+            val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
+            for ((name, ms) in seq) {
+                val fr = name?.let { frames[it] ?: error("kare yok: $it") }
+                var el = 0
+                while (el < ms) {
+                    val f = fr?.pts?.let { b ->
+                        val sx = (rnd.nextFloat() - 0.5f) * 0.002f * noise; val sy = (rnd.nextFloat() - 0.5f) * 0.002f * noise
+                        b.map { floatArrayOf(it[0] + sx + (rnd.nextFloat() - 0.5f) * 0.0025f * noise, it[1] + sy + (rnd.nextFloat() - 0.5f) * 0.0025f * noise) }
+                    }
+                    val bs = fr?.bs?.let { b -> FloatArray(8) { (b[it] + (rnd.nextFloat() - 0.5f) * 0.06f * noise).coerceIn(0f, 1f) } }
+                    val out = ArrayList<Act>()
+                    last = eng.update(f, bs, t, out)
+                    acts += out; xs += last.x; ys += last.y
+                    t += 33; el += 33
                 }
-                val out = ArrayList<Act>()
-                last = eng.update(f, 0f, 0f, t, out)
-                acts += out; xs += last.x; ys += last.y
-                t += 33; el += 33
             }
+            return Run(acts, last, xs, ys)
         }
-        return Run(acts, last, xs, ys)
     }
 
+    fun run(frames: Map<String, Frame>, seq: List<Pair<String?, Int>>, s: EyeSettings = FakeEyeSettings(), seed: Int = 1, noise: Float = 1f): Run =
+        Driver(EyeEngine(s), seed, noise).go(frames, seq)
+
+
     /** Tum senaryolari kos; her satir "OK ..." ya da "HATA ...". */
-    fun runAll(frames: Map<String, List<FloatArray>>): List<String> {
+    /** Bakis kalibrasyonu: merkez, ust, sag, alt, sol, merkez (her biri o yone bakan kare) + bas cevirme. Uygulama aynali kare gorur. */
+    fun calibSeq(p: String): List<Pair<String?, Int>> {
+        val img = listOf("${p}_open_m", "${p}_gazeU_m", "${p}_gazeR", "${p}_gazeD_m", "${p}_gazeR_m", "${p}_open_m")
+        val seq = ArrayList<Pair<String?, Int>>()
+        seq += "${p}_open_m" to 3000
+        for (i in img) seq += i to 1716
+        repeat(2) { seq += "${p}_yawR" to 600; seq += "${p}_open_m" to 300; seq += "${p}_yawR_m" to 600; seq += "${p}_open_m" to 300 }
+        seq += "${p}_open_m" to 2600
+        return seq
+    }
+
+    fun gazeAll(frames: Map<String, Frame>): List<String> {
         val res = ArrayList<String>()
+        fun check(name: String, ok: Boolean, r: Any) { res += (if (ok) "OK   " else "HATA ") + "$name: $r" }
+        fun f2(v: Float) = "%.2f".format(v)
+        for (p in listOf("A", "B")) for (seed in 1..4) {
+            val noise = if (seed > 2) 1.6f else 1f
+            val tag = "bakis $p/$seed" + if (noise > 1f) "(gurultulu)" else ""
+            val set = FakeEyeSettings(eyeCursor = "gaze")
+            val eng = EyeEngine(set); val d = Driver(eng, seed, noise)
+            d.go(frames, calibSeq(p))
+            check("$tag kalibrasyon tamam, hata < %15", set.eyeCal.isNotEmpty() && eng.lastCalErr < 0.15f, "hata %${(eng.lastCalErr * 100).toInt()}, atilan nokta ${eng.lastCalSkip}")
+            val c = d.go(frames, listOf("${p}_open_m" to 2000))
+            val cx = c.xs.takeLast(30); val cy = c.ys.takeLast(30)
+            check("$tag ortaya bakis = ortada", abs(c.last.x - 0.5f) < 0.12f && abs(c.last.y - 0.5f) < 0.12f, "x=${f2(c.last.x)} y=${f2(c.last.y)}")
+            val jit = maxOf(cx.max() - cx.min(), cy.max() - cy.min())
+            check("$tag sabit bakista imlec titremiyor (1 sn oynama < %2.5)", jit < 0.025f, "oynama %${(jit * 1000).toInt() / 10f}")
+            val dn = d.go(frames, listOf("${p}_gazeD_m" to 1500))
+            check("$tag asagi bakis = imlec asagida", dn.last.y > 0.75f, "y=${f2(dn.last.y)}")
+            val k = dn.ys.indexOfFirst { it > 0.7f }
+            check("$tag asagi bakisa hizli tepki (< 0.4 sn)", k in 0..12, "${k * 33} ms")
+            val up = d.go(frames, listOf("${p}_gazeU_m" to 1500))
+            check("$tag yukari bakis = imlec yukarida", up.last.y < 0.25f, "y=${f2(up.last.y)}")
+            val r = d.go(frames, listOf("${p}_gazeR" to 1500))
+            check("$tag saga bakis = imlec sagda", r.last.x > 0.75f, "x=${f2(r.last.x)}")
+            val l = d.go(frames, listOf("${p}_gazeR_m" to 1500))
+            check("$tag sola bakis = imlec solda", l.last.x < 0.25f, "x=${f2(l.last.x)}")
+            val b0 = d.go(frames, listOf("${p}_open_m" to 1500))
+            val bl = d.go(frames, listOf("${p}_both_m" to 170, "${p}_open_m" to 600))
+            check("$tag dogal kirpma imleci kacirmiyor", hypot2(bl.last.x - b0.last.x, bl.last.y - b0.last.y) < 0.06f && bl.taps + bl.backs == 0, "kayma ${f2(hypot2(bl.last.x - b0.last.x, bl.last.y - b0.last.y))}")
+            val tp = d.go(frames, listOf("${p}_open_m" to 800, "${p}_wkB" to 330, "${p}_open_m" to 600))
+            val tap = tp.acts.filterIsInstance<Act.Tap>()
+            check("$tag sag goz kirp = baktigi yere tik", tap.size == 1 && abs(tap[0].x - 0.5f) < 0.15f && abs(tap[0].y - 0.5f) < 0.15f, tap)
+            // kayitli kalibrasyonla yeniden acilis: hizli merkezleme, sonra calisir
+            val d2 = Driver(EyeEngine(set), seed + 10, noise)
+            d2.go(frames, listOf("${p}_open_m" to 2500))
+            val dn2 = d2.go(frames, listOf("${p}_gazeD_m" to 1500))
+            check("$tag kayitli kalibrasyonla acilis calisir", dn2.last.y > 0.75f, "y=${f2(dn2.last.y)}")
+        }
+        return res
+    }
+
+    private fun hypot2(a: Float, b: Float) = kotlin.math.sqrt(a * a + b * b)
+
+    fun runAll(frames0: Map<String, Frame>): List<String> {
+        val frames = frames0
+        val res0 = gazeAll(frames)
+        val res = ArrayList<String>(res0)
         fun check(name: String, ok: Boolean, r: Any) { res += (if (ok) "OK   " else "HATA ") + "$name: $r" }
         for (p in listOf("A", "B")) for (seed in 1..6) {
             val noise = if (seed > 3) 1.6f else 1f   // 4-6: daha gurultulu kamera (karanlik oda)
             val open = "${p}_open_m"; val both = "${p}_both_m"
-            val wR = if (seed % 2 == 1) "${p}_winkL" else "${p}_winkR"      // sag goz kapali (aynali karede)
-            val wL = if (seed % 2 == 1) "${p}_winkL_m" else "${p}_winkR_m"  // sol goz kapali
+            val wR = "${p}_wkB"   // sag goz tam kapali (aynali karede B = sag goz)
+            val wL = "${p}_wkA"   // sol goz tam kapali
             val warm = open to 2500
             fun r(vararg s: Pair<String?, Int>) = run(frames, s.toList(), seed = seed, noise = noise)
             val tag = "$p/$seed" + if (noise > 1f) "(gurultulu)" else ""
@@ -102,10 +170,14 @@ object EyeScenarios {
                 check("A/$seed gulumseme sayilmaz", it.taps + it.backs + it.dragStarts + it.recenters == 0, it) }
             run(frames, listOf("B_open_m" to 2500, "B_lookdown_m" to 3000, "B_open_m" to 800), seed = seed).let {
                 check("B/$seed asagi bakis sayilmaz", it.taps + it.backs + it.dragStarts + it.recenters == 0, it) }
-            run(frames, listOf("B_open_m" to 2500, "B_lookdown_m" to 2000, "B_open_m" to 800, "B_winkL" to 330, "B_open_m" to 800), seed = seed).let {
+            for (p in listOf("A", "B")) run(frames, listOf("${p}_open_m" to 2500, "${p}_gazeD_m" to 3000, "${p}_open_m" to 800), seed = seed).let {
+                check("$p/$seed gozle asagi bakis (kapaklar esit inmese de) sayilmaz", it.taps + it.backs + it.dragStarts + it.recenters == 0, it) }
+            for (p in listOf("A")) run(frames, listOf("${p}_open_m" to 2500, "${p}_winkL" to 600, "${p}_open_m" to 800), seed = seed).let {
+                check("$p/$seed yarim kirpma (goz tam kapanmadan) sayilmaz", it.taps + it.backs + it.dragStarts == 0, it) }
+            run(frames, listOf("B_open_m" to 2500, "B_lookdown_m" to 2000, "B_open_m" to 800, "B_wkB" to 330, "B_open_m" to 800), seed = seed).let {
                 check("B/$seed asagi baktiktan sonra tik calisir", it.taps == 1, it) }
             // Ters ayar: sag/sol yer degistirir
-            run(frames, listOf("A_open_m" to 2500, "A_winkL" to 450, "A_open_m" to 800), FakeEyeSettings(eyeSwap = true), seed).let {
+            run(frames, listOf("A_open_m" to 2500, "A_wkB" to 450, "A_open_m" to 800), FakeEyeSettings(eyeSwap = true), seed).let {
                 check("A/$seed ters ayarda sag goz = geri", it.backs == 1 && it.taps == 0, it) }
         }
         return res

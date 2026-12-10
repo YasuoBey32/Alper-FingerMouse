@@ -16,6 +16,8 @@ object AirBus {
     @Volatile var running = false
         private set
     @Volatile var fps = 0f
+    @Volatile var procMs = 0f
+    @Volatile var far = false
     @Volatile var lastError: String? = null
     var statusListener: (() -> Unit)? = null
 

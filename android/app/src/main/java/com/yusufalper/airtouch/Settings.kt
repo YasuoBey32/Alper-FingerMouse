@@ -2,15 +2,15 @@ package com.yusufalper.airtouch
 
 import android.content.Context
 
-class Settings(ctx: Context) : EyeSettings {
+class Settings(ctx: Context) : EyeSettings, HandSettings {
     private val p = ctx.getSharedPreferences("airtouch", Context.MODE_PRIVATE)
 
     /** Kamera kenar boslugu: buyudukce imlec daha hassas (az el hareketiyle tum ekran). */
-    var margin: Float
+    override var margin: Float
         get() = p.getFloat("margin", 0.18f)
         set(v) = p.edit().putFloat("margin", v).apply()
 
-    var scrollSpeed: Float
+    override var scrollSpeed: Float
         get() = p.getFloat("scroll", 1.0f)
         set(v) = p.edit().putFloat("scroll", v).apply()
 
@@ -23,12 +23,12 @@ class Settings(ctx: Context) : EyeSettings {
         set(v) = p.edit().putBoolean("preview", v).apply()
 
     /** Savurma esigi carpani: kucuk = daha kolay tetiklenir. */
-    var flickSens: Float
+    override var flickSens: Float
         get() = p.getFloat("flick", 1.0f)
         set(v) = p.edit().putFloat("flick", v).apply()
 
     /** Varsayilan: el saga -> sayfa saga kayar (ekrani elle itmek gibi). Ters: el saga -> sonraki sayfa. */
-    var flickInvert: Boolean
+    override var flickInvert: Boolean
         get() = p.getBoolean("flickInv", false)
         set(v) = p.edit().putBoolean("flickInv", v).apply()
 
@@ -64,8 +64,8 @@ class Settings(ctx: Context) : EyeSettings {
 
     /** Imlec kaynagi: "head" (bas donusu, varsayilan, en saglam) ya da "gaze" (goz bakisi, kalibrasyonlu). 1.12: varsayilan head. */
     override var eyeCursor: String
-        get() = p.getString("eyeCursor3", "head") ?: "head"
-        set(v) = p.edit().putString("eyeCursor3", v).apply()
+        get() = p.getString("eyeCursor4", "gaze") ?: "gaze"
+        set(v) = p.edit().putString("eyeCursor4", v).apply()
 
     /** Goz modu dikey / yatay hassasiyet (merkez etrafinda genisletme). */
     override var eyeVGain: Float

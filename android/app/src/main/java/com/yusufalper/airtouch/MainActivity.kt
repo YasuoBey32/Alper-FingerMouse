@@ -72,9 +72,9 @@ class MainActivity : AppCompatActivity() {
             settings.radarMode && !AirBus.running -> "Radar modu açık. Başlat'a basınca kamera açılır, kadrajdaki herkes algılanır."
             !a11yOn() -> "Önce erişilebilirlik iznini aç: Ayarlar → Erişilebilirlik → Yüklü uygulamalar → AirTouch."
             !cam -> "Kamera izni gerekli."
-            AirBus.running && settings.eyeMode -> "Göz modu aktif. Kafanı çevir = imleç, sağ göz kırp = tıkla, sol göz kırp = geri."
+            AirBus.running && settings.eyeMode -> "Göz modu aktif. Nereye bakarsan imleç orada; sağ göz kırp = tıkla, sol göz kırp = geri."
             AirBus.running -> "Aktif. Uygulamadan çıkabilirsin; imleç her ekranda çalışır."
-            settings.eyeMode -> "Göz modu açık. Başlat'a bas, ortadaki noktaya 1.5 sn bak."
+            settings.eyeMode -> "Göz modu açık. Başlat'a bas; ilk seferde 6 noktaya sadece gözünle bak."
             else -> "Hazır."
         }
     }
@@ -195,14 +195,14 @@ class MainActivity : AppCompatActivity() {
             refresh()
         }
         root.addView(eyeSw)
-        root.addView(button("🎯  Göz bakışı kalibrasyonu (sadece bakış imlecinde)") {
+        root.addView(button("🎯  Göz kalibrasyonunu yenile") {
             settings.eyeCalNeeded = true
             if (AirBus.running && settings.eyeMode) { CameraService.stop(this); status.postDelayed({ CameraService.start(this) }, 700) }
             else Toast.makeText(this, "Göz modunu açıp başlatınca kalibrasyon ekranı gelecek", Toast.LENGTH_LONG).show()
         })
         val eyeGuide = listOf(
-            "🎯  Başlarken ortadaki noktaya bak" to "Merkez ayarı (1.5 sn)",
-            "🙂  Kafanı hafifçe sağa / sola / yukarı / aşağı çevir" to "İmleç o yöne gider",
+            "🎯  İlk açılışta 6 noktaya sadece gözünle bak" to "Kalibrasyon (~15 sn, kaydedilir; sonra her açılışta 1.5 sn merkez)",
+            "👀  Kafanı oynatma, sadece gözünle bak" to "İmleç oraya gider; bakışın durunca imleç sabitlenir",
             "🧲  Yeşil çerçeve" to "Tıklama o simgeye yapışır",
             "😉  Sağ gözü kısa kırp" to "Tıkla / aç",
             "😉  Sağ gözü uzun kapalı tut (0.7 sn)" to "Sürükle: sol gözle taşı, sağ gözü açınca bırak",
@@ -218,7 +218,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(slider("Yatay hassasiyet", ((settings.eyeHGain - 0.8f) / 1.2f * 100).toInt()) {
             settings.eyeHGain = 0.8f + it / 100f * 1.2f
         })
-        root.addView(switch("İmleci kafayla yönet (önerilen, kapalı = göz bakışı, deneysel)", settings.eyeCursor == "head") {
+        root.addView(switch("İmleci gözle değil kafa çevirerek yönet", settings.eyeCursor == "head") {
             settings.eyeCursor = if (it) "head" else "gaze"
             if (!it) settings.eyeCalNeeded = true
         })

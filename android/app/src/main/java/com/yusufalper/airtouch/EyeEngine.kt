@@ -46,69 +46,79 @@ class EyeEngine(private val settings: EyeSettings) {
         val IRIS_A = intArrayOf(468, 469, 470, 471, 472)
         val IRIS_B = intArrayOf(473, 474, 475, 476, 477)
 
-        // Goz acikligi orani (EAR / kisinin acik goz seviyesi). Test verisi: acik ~1, asagi bakis ~0.55,
-        // gulumseme ~0.8, kirpilan goz < 0.65, iki goz kapali ~0.15
+        // Goz acikligi orani (EAR / kisinin acik goz seviyesi). Test verisi: acik ~1, asagi bakis ~0.55-0.7
+        // (iki goz esit inmeyebilir), gulumseme ~0.8, tam kirpilan goz ~0.15-0.3, yarim kirpma ~0.6 (sayilmaz)
         const val R_CLOSED = 0.38f   // iki goz da bunun altinda: kapali
-        const val R_WINK = 0.70f     // kirpilan goz bunun altinda
+        const val R_WINK = 0.55f     // kirpilan goz bunun altinda
         const val R_OPEN = 0.74f     // iki goz acik sayilmasi icin
         const val R_OTHER = 0.55f    // kirparken diger goz en az bu kadar acik (kirpan diger gozu de kisar)
-        const val R_REL = 0.8f      // kirpilan / acik goz orani bunun altinda
-        const val R_DIFF = 0.18f     // ve aradaki fark en az bu kadar
+        const val R_REL = 0.72f      // kirpilan / acik goz orani bunun altinda
+        const val R_DIFF = 0.22f     // ve aradaki fark en az bu kadar
         const val YAW_EAR = 1.1f     // bas donunce kameraya yakin gozun EAR'i buyur: telafi katsayisi
         const val TAP_MIN = 150L; const val TAP_MAX = 700L; const val BACK_MAX = 1200L
         const val EDGE_HOLD = 1200L; const val EDGE_REPEAT = 900L
 
         const val INTRO_MS = 3000L; const val PT_MS = 1700L; const val PT_SKIP = 650L
         const val RESULT_MS = 2200L; const val CENTER_MS = 1600L; const val CENTER_SKIP = 600L
+        // Eksen basina ayri model oldugu icin kose gerekmez: merkez + 4 kenar ortasi + tekrar merkez (kisa ve saglam)
         val PTS = arrayOf(
-            floatArrayOf(0.5f, 0.5f), floatArrayOf(0.1f, 0.08f), floatArrayOf(0.5f, 0.08f),
-            floatArrayOf(0.9f, 0.08f), floatArrayOf(0.9f, 0.5f), floatArrayOf(0.9f, 0.92f),
-            floatArrayOf(0.5f, 0.92f), floatArrayOf(0.1f, 0.92f), floatArrayOf(0.1f, 0.5f),
+            floatArrayOf(0.5f, 0.5f), floatArrayOf(0.5f, 0.05f), floatArrayOf(0.95f, 0.5f),
+            floatArrayOf(0.5f, 0.95f), floatArrayOf(0.05f, 0.5f), floatArrayOf(0.5f, 0.5f),
         )
-        // ozellikler: iris x, iris y, bas x, bas y, goz kapagi acikligi (asagi bakinca kapak iner)
-        const val NF = 5
+        // Bakis ozellikleri (eksen basina ayri model):
+        //  X: iris x (goz koselerine gore), MediaPipe bakis x (eyeLookIn/Out), bas x
+        //  Y: iris y, MediaPipe bakis y (eyeLookUp/Down), goz kapagi acikligi (asagi bakinca iner), bas y
         const val HEAD_GX = 3.6f; const val HEAD_GY = 5.0f
-        val STD_FLOOR = floatArrayOf(0.02f, 0.015f, 0.06f, 0.06f, 0.03f)
-        const val SWEEP = 9; const val SWEEP_MS = 5000L
+        val FLOOR_X = floatArrayOf(0.02f, 0.08f, 0.05f)
+        val FLOOR_Y = floatArrayOf(0.012f, 0.06f, 0.05f, 0.05f)
+        const val SWEEP = 6; const val SWEEP_MS = 3500L
+        // Sabitleme: bakis bir noktada dururken imlec titremez (son ~0.45 sn ortalamasi);
+        // SACCADE'den uzaga 2 kare ust uste bakilirsa imlec aninda oraya atlar
+        const val FIX_N = 18; const val SACCADE = 0.11f
+        const val NRAW = 12
         fun tgt(pt: Int): FloatArray = if (pt >= SWEEP) PTS[0] else PTS[pt]
         const val RECENTER_HOLD = 2000L
         const val SEL_BOTH = 0; const val SEL_A = 1; const val SEL_B = 2
     }
 
     // ------------------------------------------------------------ model
-    /** Standartlastirilmis 5 ozellik [gx, gy, hx, hy, kapak] -> ekran (x, y). */
-    class Model(val mean: FloatArray, val std: FloatArray, val wx: DoubleArray, val wy: DoubleArray, val quad: Boolean,
-                var post: FloatArray = floatArrayOf(0f, 1f, 0f, 1f)) {
-        fun phi(f: FloatArray): DoubleArray = basis(f, mean, std, quad)
-        fun predictRaw(f: FloatArray): FloatArray {
-            val p = phi(f); var x = 0.0; var y = 0.0
-            for (i in p.indices) { x += wx[i] * p[i]; y += wy[i] * p[i] }
-            return floatArrayOf(x.toFloat(), y.toFloat())
+    /** Tek eksen: standartlastirilmis ozellikler -> ekran orani (ridge, dogrusal). */
+    class Axis(val mean: FloatArray, val std: FloatArray, val w: DoubleArray) {
+        fun predict(f: FloatArray): Float {
+            var v = w[0]
+            for (i in f.indices) v += w[i + 1] * ((f[i] - mean[i]) / std[i])
+            return v.toFloat()
         }
-        /** post: tahminleri ekranin tamamina yayan dogrusal genisletme (regresyon ortaya cekiyordu). */
-        fun predict(f: FloatArray): FloatArray {
-            val r = predictRaw(f)
+        fun encode() = mean.joinToString(",") + "/" + std.joinToString(",") + "/" + w.joinToString(",")
+    }
+
+    class Model(val ax: Axis, val ay: Axis, var post: FloatArray = floatArrayOf(0f, 1f, 0f, 1f)) {
+        fun predictRaw(fx: FloatArray, fy: FloatArray) = floatArrayOf(ax.predict(fx), ay.predict(fy))
+        fun predict(fx: FloatArray, fy: FloatArray): FloatArray {
+            val r = predictRaw(fx, fy)
             return floatArrayOf(post[0] + post[1] * r[0], post[2] + post[3] * r[1])
         }
-        fun encode(): String = listOf(
-            mean.joinToString(","), std.joinToString(","), wx.joinToString(","), wy.joinToString(","), if (quad) "1" else "0",
-            post.joinToString(",")
-        ).joinToString("/")
+        fun encode() = ax.encode() + "|" + ay.encode() + "|" + post.joinToString(",")
+    }
+
+    private fun decodeAxis(s: String): Axis {
+        val p = s.split("/")
+        return Axis(p[0].split(",").map { it.toFloat() }.toFloatArray(), p[1].split(",").map { it.toFloat() }.toFloatArray(),
+            p[2].split(",").map { it.toDouble() }.toDoubleArray())
     }
 
     private fun decode(s: String): Model? = try {
-        val p = s.split("/")
-        Model(p[0].split(",").map { it.toFloat() }.toFloatArray(), p[1].split(",").map { it.toFloat() }.toFloatArray(),
-            p[2].split(",").map { it.toDouble() }.toDoubleArray(), p[3].split(",").map { it.toDouble() }.toDoubleArray(), p[4] == "1",
-            p[5].split(",").map { it.toFloat() }.toFloatArray())
+        val p = s.split("|")
+        val m = Model(decodeAxis(p[0]), decodeAxis(p[1]), p[2].split(",").map { it.toFloat() }.toFloatArray())
+        if (m.ax.mean.size == 3 && m.ay.mean.size == 4 && m.post.size == 4) m else null
     } catch (e: Exception) { null }
 
-    private fun ridge(rows: List<DoubleArray>, v: List<Double>, lambda: Double): DoubleArray? {
+    private fun ridge(rows: List<DoubleArray>, v: List<Double>, wts: List<Double>, lambda: Double): DoubleArray? {
         val n = rows[0].size
         val m = Array(n) { DoubleArray(n + 1) }
         for (k in rows.indices) {
-            val r = rows[k]
-            for (a in 0 until n) { for (b in 0 until n) m[a][b] += r[a] * r[b]; m[a][n] += r[a] * v[k] }
+            val r = rows[k]; val wk = wts[k]
+            for (a in 0 until n) { for (b in 0 until n) m[a][b] += wk * r[a] * r[b]; m[a][n] += wk * r[a] * v[k] }
         }
         for (a in 1 until n) m[a][a] += lambda // sabit terim cezasiz
         for (c in 0 until n) {
@@ -122,42 +132,92 @@ class EyeEngine(private val settings: EyeSettings) {
         return DoubleArray(n) { m[it][n] / m[it][it] }
     }
 
-    /** samples: her satir [nokta, a_gx, a_gy, b_gx, b_gy, hx, hy] */
-    private fun feats(s: FloatArray, sel: Int): FloatArray = when (sel) {
-        SEL_A -> floatArrayOf(s[1], s[2], s[5], s[6], s[7])
-        SEL_B -> floatArrayOf(s[3], s[4], s[5], s[6], s[8])
-        else -> floatArrayOf((s[1] + s[3]) / 2, (s[2] + s[4]) / 2, s[5], s[6], (s[7] + s[8]) / 2)
+    /** samples: [nokta, a_ix, a_iy, b_ix, b_iy, hx, hy, ra, rb, a_bx, a_by, b_bx, b_by] */
+    private fun fX(s: FloatArray, sel: Int): FloatArray = when (sel) {
+        SEL_A -> floatArrayOf(s[1], s[9], s[5])
+        SEL_B -> floatArrayOf(s[3], s[11], s[5])
+        else -> floatArrayOf((s[1] + s[3]) / 2, (s[9] + s[11]) / 2, s[5])
+    }
+    private fun fY(s: FloatArray, sel: Int): FloatArray = when (sel) {
+        SEL_A -> floatArrayOf(s[2], s[10], s[7], s[6])
+        SEL_B -> floatArrayOf(s[4], s[12], s[8], s[6])
+        else -> floatArrayOf((s[2] + s[4]) / 2, (s[10] + s[12]) / 2, (s[7] + s[8]) / 2, s[6])
     }
 
-    private fun train(rows: List<FloatArray>, sel: Int, quad: Boolean, skipPt: Int = -1): Model? {
-        val use = rows.filter { it[0].toInt() != skipPt }
-        if (use.size < 12) return null
-        val f = use.map { feats(it, sel) }
-        val mean = FloatArray(NF) { i -> f.map { it[i] }.average().toFloat() }
-        // Taban: kalibrasyonda bas neredeyse hic oynamaz; kucuk std sonradan kafa egilince imleci ucururdu
-        val std = FloatArray(NF) { i -> max(STD_FLOOR[i], sqrt(f.map { (it[i] - mean[i]) * (it[i] - mean[i]) }.average()).toFloat()) }
-        val phi = f.map { basis(it, mean, std, quad) }
-        val lam = 0.002 * use.size
-        val wx = ridge(phi, use.map { tgt(it[0].toInt())[0].toDouble() }, lam) ?: return null
-        val wy = ridge(phi, use.map { tgt(it[0].toInt())[1].toDouble() }, lam) ?: return null
-        return Model(mean, std, wx, wy, quad)
+    /** Bir noktanin orneklerinin ozellik bazinda medyani (tek bir satir; gurultu ve kacamak bakislar elenir). */
+    private fun median(rows: List<FloatArray>): FloatArray {
+        val n = rows[0].size
+        return FloatArray(n) { i -> rows.map { it[i] }.sorted()[rows.size / 2] }
     }
 
-    /** Nokta-disarida-birak ortalama hatasi (ekran orani). */
-    private fun looError(rows: List<FloatArray>, quad: Boolean): Float {
-        var sum = 0f; var n = 0
+    /** Kalibrasyon satirlari: her nokta icin medyan satir (agirlik 1) + bas cevirme ornekleri (toplam agirlik ~2 nokta). */
+    private class CalRow(val s: FloatArray, val tx: Float, val ty: Float, val w: Double, val pt: Int)
+
+    private fun calRows(samples: List<FloatArray>, skip: Set<Int>): List<CalRow> {
+        val rows = ArrayList<CalRow>()
         for (pt in PTS.indices) {
-            val test = rows.filter { it[0].toInt() == pt }; if (test.isEmpty()) continue
-            val m = train(rows, SEL_BOTH, quad, pt) ?: return 9f
-            val px = test.map { m.predict(feats(it, SEL_BOTH)) }
-            val mx = px.map { it[0] }.sorted()[px.size / 2]; val my = px.map { it[1] }.sorted()[px.size / 2]
-            sum += hypot(mx - PTS[pt][0], my - PTS[pt][1]); n++
+            if (pt in skip) continue
+            val s = samples.filter { it[0].toInt() == pt }
+            if (s.size < 4) continue
+            rows += CalRow(median(s), PTS[pt][0], PTS[pt][1], 1.0, pt)
         }
-        return if (n < 7) 9f else sum / n
+        val sw = samples.filter { it[0].toInt() == SWEEP }
+        if (sw.size >= 6) {
+            // bas cevrilirken merkeze bakmaya devam: modele bas hareketini telafi etmeyi ogretir
+            val k = max(1, sw.size / 8)
+            val pick = sw.filterIndexed { i, _ -> i % k == 0 }
+            for (r in pick) rows += CalRow(r, PTS[0][0], PTS[0][1], 2.0 / pick.size, SWEEP)
+        }
+        return rows
+    }
+
+    private fun fitAxis(rows: List<CalRow>, sel: Int, isX: Boolean): Axis? {
+        if (rows.count { it.pt != SWEEP } < 4) return null
+        val f = rows.map { if (isX) fX(it.s, sel) else fY(it.s, sel) }
+        val floor = if (isX) FLOOR_X else FLOOR_Y
+        val n = floor.size
+        val pts = f.indices.filter { rows[it].pt != SWEEP }
+        val mean = FloatArray(n) { i -> pts.map { f[it][i] }.average().toFloat() }
+        val std = FloatArray(n) { i -> max(floor[i], sqrt(pts.map { (f[it][i] - mean[i]) * (f[it][i] - mean[i]) }.average()).toFloat()) }
+        val phi = f.map { r -> DoubleArray(n + 1) { if (it == 0) 1.0 else ((r[it - 1] - mean[it - 1]) / std[it - 1]).toDouble() } }
+        val w = ridge(phi, rows.map { (if (isX) it.tx else it.ty).toDouble() }, rows.map { it.w }, 0.15) ?: return null
+        return Axis(mean, std, w)
+    }
+
+    private fun fit(rows: List<CalRow>, sel: Int): Model? {
+        val ax = fitAxis(rows, sel, true) ?: return null
+        val ay = fitAxis(rows, sel, false) ?: return null
+        return Model(ax, ay)
+    }
+
+    private fun ptErr(m: Model, r: CalRow, sel: Int): Float {
+        val p = m.predict(fX(r.s, sel), fY(r.s, sel)); return hypot(p[0] - r.tx, p[1] - r.ty)
+    }
+
+    /**
+     * Kalite: noktalarin tahmin hatasi + her noktada bakisin ne kadar oynadigi (gurultu / dikkat).
+     * (Az nokta oldugu icin nokta-disarida-birak anlamsiz: kenar noktasi atilinca eksen tasinamaz.)
+     */
+    private fun calError(m: Model, rows: List<CalRow>): Float {
+        val pr = rows.filter { it.pt != SWEEP }
+        if (pr.size < 4) return 9f
+        var fitErr = 0f; for (r in pr) fitErr += ptErr(m, r, SEL_BOTH); fitErr /= pr.size
+        var spread = 0f; var n = 0
+        for (pt in PTS.indices) {
+            val s = samples.filter { it[0].toInt() == pt }; if (s.size < 4) continue
+            val p = s.map { m.predict(fX(it, SEL_BOTH), fY(it, SEL_BOTH)) }
+            val mx = p.map { it[0] }.sorted()[p.size / 2]; val my = p.map { it[1] }.sorted()[p.size / 2]
+            spread += p.map { hypot(it[0] - mx, it[1] - my) }.sorted()[p.size / 2]; n++
+        }
+        return fitErr + if (n > 0) spread / n else 0f
     }
 
     // ------------------------------------------------------------ durum
-    private val raw = Array(8) { OneEuro(1.5f, 0.6f) }
+    private val raw = Array(NRAW) { OneEuro(1.5f, 0.6f) }
+    var lastCalErr = 9f; private set
+    var lastCalSkip = 0; private set
+    // Sabitleme (fiksasyon) filtresi
+    private val fixBuf = ArrayDeque<FloatArray>(); private var fixOut = 0; private var fixPend: FloatArray? = null
     private val fx = OneEuro(0.35f, 3f); private val fy = OneEuro(0.35f, 3f)
     private var paused = false
     private var cx = 0.5f; private var cy = 0.5f
@@ -179,6 +239,8 @@ class EyeEngine(private val settings: EyeSettings) {
     private var ra = 1f; private var rb = 1f   // goz acikligi orani (1 = kisinin normal acik gozu)
     private var a = 0f; private var b = 0f     // kapaklik 0 acik .. 1 kapali (gosterim)
     private var closedSince = -1L
+    private var lastOpenT = 0L
+    private var settleUntil = 0L
     private val histA = ArrayDeque<Float>(); private val histB = ArrayDeque<Float>()
     private var eyeState = "open"; private var eyeSince = 0L; private var fired = false
     private var dragging = false
@@ -191,7 +253,7 @@ class EyeEngine(private val settings: EyeSettings) {
         val parts = if (s.isEmpty()) emptyList() else s.split(";")
         models = if (parts.size == 3) Array(3) { decode(parts[it]) } else arrayOfNulls(3)
         // 1.7.0 kaydi (std tabani yok) gecersiz: yeniden kalibre et
-        val haveModel = models.all { it != null && it.mean.size == NF && it.post.size == 4 }
+        val haveModel = models.all { it != null }
         phase = if (headMode() || (haveModel && !settings.eyeCalNeeded)) "center" else "intro"
         phaseT = 0L; attempt = 0; samples.clear(); centerPred.clear(); biasX = 0f; biasY = 0f
     }
@@ -221,6 +283,7 @@ class EyeEngine(private val settings: EyeSettings) {
     private fun resetEyes(out: MutableList<Act>) {
         if (dragging) out += Act.DragEnd(cx, cy)
         dragging = false; eyeState = "open"; fired = false; edgeSince = -1L; closedSince = -1L
+        fixBuf.clear(); fixOut = 0; fixPend = null
         histA.clear(); histB.clear()
     }
 
@@ -238,60 +301,92 @@ class EyeEngine(private val settings: EyeSettings) {
             return floatArrayOf(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
         }
         val m = models[sel] ?: return null
-        val p0 = m.predict(feats(feat, sel))
+        val p0 = m.predict(fX(feat, sel), fY(feat, sel))
         val p = floatArrayOf(0.5f + (p0[0] - 0.5f) * settings.eyeHGain, 0.5f + (p0[1] - 0.5f) * settings.eyeVGain)
         rawY = p[1] + biasY
         return floatArrayOf((p[0] + biasX).coerceIn(0f, 1f), (p[1] + biasY).coerceIn(0f, 1f))
     }
 
-    /** Nokta medyan tahminlerini hedeflere oturt: hedef = a + b * tahmin (her eksen), b 1..2.5 */
-    private fun stretch(m: Model, rows: List<FloatArray>, sel: Int) {
-        val px = ArrayList<Float>(); val py = ArrayList<Float>(); val tx = ArrayList<Float>(); val ty = ArrayList<Float>()
-        for (pt in PTS.indices) {
-            val pr = rows.filter { it[0].toInt() == pt }.map { m.predictRaw(feats(it, sel)) }
-            if (pr.size < 3) continue
-            px += pr.map { it[0] }.sorted()[pr.size / 2]; py += pr.map { it[1] }.sorted()[pr.size / 2]
-            tx += PTS[pt][0]; ty += PTS[pt][1]
+    /**
+     * Fiksasyon filtresi: goz bir yere bakarken mikro titreme ve olcum gurultusu ortalamayla yok edilir
+     * (imlec sabit durur); bakis uzaga sicrayinca (sakkad) 2 karede yeni noktaya gecer (gecikme yok).
+     */
+    private fun fixation(p: FloatArray): FloatArray {
+        if (fixBuf.isEmpty()) { fixBuf.addLast(p); return p }
+        val m = fixMean()
+        if (hypot(p[0] - m[0], p[1] - m[1]) > SACCADE) {
+            val pend = fixPend
+            fixOut++
+            if (fixOut >= 2 && pend != null) {
+                // Yeni fiksasyon: hareket hala suruyorsa sadece son nokta, durduysa son iki nokta
+                fixBuf.clear()
+                if (hypot(p[0] - pend[0], p[1] - pend[1]) < SACCADE) fixBuf.addLast(pend)
+                fixBuf.addLast(p); fixOut = 0; fixPend = null
+                return fixMean()
+            }
+            fixPend = p
+            return m
         }
-        if (px.size < 6) return
-        fun fit1(p: List<Float>, t: List<Float>): FloatArray {
-            val mp = p.average().toFloat(); val mt = t.average().toFloat()
+        fixOut = 0; fixPend = null
+        fixBuf.addLast(p); while (fixBuf.size > FIX_N) fixBuf.removeFirst()
+        return fixMean()
+    }
+
+    /** Ortalamanin en uzak %20'sini atarak ortalama (tek kare sapmalara dayanikli). */
+    private fun fixMean(): FloatArray {
+        val n = fixBuf.size
+        var mx = 0f; var my = 0f
+        for (q in fixBuf) { mx += q[0]; my += q[1] }
+        mx /= n; my /= n
+        if (n < 5) return floatArrayOf(mx, my)
+        val keep = fixBuf.sortedBy { hypot(it[0] - mx, it[1] - my) }.take(n - n / 5)
+        return floatArrayOf(keep.map { it[0] }.average().toFloat(), keep.map { it[1] }.average().toFloat())
+    }
+
+    /** Nokta tahminlerini hedeflere oturt: hedef = a + b * tahmin (her eksen), b 1..2.5 (ridge ortaya ceker) */
+    private fun stretch(m: Model, rows: List<CalRow>, sel: Int) {
+        val pr = rows.filter { it.pt != SWEEP }
+        if (pr.size < 5) return
+        val p = pr.map { m.predictRaw(fX(it.s, sel), fY(it.s, sel)) }
+        fun fit1(pp: List<Float>, t: List<Float>): FloatArray {
+            val mp = pp.average().toFloat(); val mt = t.average().toFloat()
             var sxy = 0f; var sxx = 0f
-            for (i in p.indices) { sxy += (p[i] - mp) * (t[i] - mt); sxx += (p[i] - mp) * (p[i] - mp) }
+            for (i in pp.indices) { sxy += (pp[i] - mp) * (t[i] - mt); sxx += (pp[i] - mp) * (pp[i] - mp) }
             val b = if (sxx < 1e-6f) 1f else (sxy / sxx).coerceIn(1f, 2.5f)
             return floatArrayOf(mt - b * mp, b)
         }
-        val fx1 = fit1(px, tx); val fy1 = fit1(py, ty)
-        m.post = floatArrayOf(fx1[0], fx1[1], fy1[0], fy1[1])
+        val a = fit1(p.map { it[0] }, pr.map { it.tx }); val b = fit1(p.map { it[1] }, pr.map { it.ty })
+        m.post = floatArrayOf(a[0], a[1], b[0], b[1])
     }
 
     private fun finishPoints(): Boolean {
-        // Aykiri ornekleri ayikla: her noktada iki goz bakisinin medyanindan uzak olanlar
-        val clean = ArrayList<FloatArray>()
-        for (pt in PTS.indices) {
-            val s = samples.filter { it[0].toInt() == pt }; if (s.size < 4) continue
-            val g = s.map { feats(it, SEL_BOTH) }
-            val mx = g.map { it[0] }.sorted()[g.size / 2]; val my = g.map { it[1] }.sorted()[g.size / 2]
-            val d = g.map { hypot(it[0] - mx, it[1] - my) }
-            val mad = max(1e-3f, d.sorted()[d.size / 2])
-            for (k in s.indices) if (d[k] <= 3f * mad) clean += s[k]
+        // Saglam kalibrasyon: kotu bakilan (dikkat dagilan) bir noktayi at; merkezler asla
+        val skip = HashSet<Int>()
+        repeat(1) {
+            val rows = calRows(samples, skip)
+            val m = fit(rows, SEL_BOTH) ?: return@repeat
+            stretch(m, rows, SEL_BOTH)
+            val errs = rows.filter { it.pt != SWEEP && it.pt != 0 && it.pt != PTS.size - 1 }.map { it.pt to ptErr(m, it, SEL_BOTH) }
+            if (errs.size < 4) return@repeat
+            val med = errs.map { it.second }.sorted()[errs.size / 2]
+            val worst = errs.maxByOrNull { it.second }!!
+            if (worst.second > max(0.15f, 2.5f * med)) skip += worst.first
         }
-        clean += samples.filter { it[0].toInt() == SWEEP } // bas cevirme ornekleri: bas hareketini telafi etmeyi ogretir
-        val eLin = looError(clean, false); val eQuad = looError(clean, true)
-        val quad = eQuad < eLin * 0.9f
-        val err = min(eLin, eQuad)
-        val m = Array(3) { train(clean, it, quad) }
-        for (k in 0 until 3) m[k]?.let { stretch(it, clean, k) }
-        val ok = m.all { it != null } && err < 0.12f
+        val rows = calRows(samples, skip)
+        val m = Array(3) { fit(rows, it) }
+        for (k in 0 until 3) m[k]?.let { stretch(it, rows, k) }
+        val err = m[SEL_BOTH]?.let { calError(it, rows) } ?: 9f
+        val ok = m.all { it != null } && err < 0.15f
         if (m.all { it != null } && (ok || attempt >= 1)) {
             models = m; biasX = 0f; biasY = 0f
             settings.eyeCal = m.joinToString(";") { it!!.encode() }
             settings.eyeCalNeeded = false
         }
+        lastCalErr = err; lastCalSkip = skip.size
         val pct = (err * 100).toInt()
-        val q = when { err < 0.05f -> "Mukemmel"; err < 0.08f -> "Cok iyi"; err < 0.12f -> "Iyi"; err < 0.18f -> "Orta"; else -> "Zayif" }
+        val q = when { err < 0.06f -> "Mükemmel"; err < 0.09f -> "Çok iyi"; err < 0.12f -> "İyi"; err < 0.18f -> "Orta"; else -> "Zayıf" }
         resultOk = ok || (attempt >= 1 && models.all { it != null })
-        resultText = if (err >= 9f) "Goz yeterince gorulmedi" else "Kalite: $q (hata %$pct)"
+        resultText = if (err >= 9f) "Göz yeterince görülmedi" else "Kalite: $q (hata %$pct)"
         return ok
     }
 
@@ -299,16 +394,19 @@ class EyeEngine(private val settings: EyeSettings) {
         EngineState(true, x, y, mode = if (target) "calib" else "calibmsg", progress = p, text = text, title = title, overall = overall)
 
     /** f: aynalanmis yuz noktalari (0..1) ya da null. */
-    @Suppress("UNUSED_PARAMETER")
-    fun update(f: List<FloatArray>?, blinkA: Float, blinkB: Float, t: Long, out: MutableList<Act>): EngineState {
-        val st = step(f, t, out)
+    /**
+     * bs: MediaPipe bakis blendshape'leri [inR, outR, upR, downR, inL, outL, upL, downL] (MediaPipe adlandirmasi;
+     * aynali karede "Right" = goruntunun solundaki goz = A, "Left" = B) ya da null.
+     */
+    fun update(f: List<FloatArray>?, bs: FloatArray?, t: Long, out: MutableList<Act>): EngineState {
+        val st = step(f, bs, t, out)
         val sw = settings.eyeSwap
         val r = ((if (sw) a else b) * 100).toInt(); val l = ((if (sw) b else a) * 100).toInt()
         val dbg = if (f == null) "yuz yok" else "sag %$r sol %$l " + if (headMode()) "bas" else "goz"
         return st.copy(debug = dbg)
     }
 
-    private fun step(f: List<FloatArray>?, t: Long, out: MutableList<Act>): EngineState {
+    private fun step(f: List<FloatArray>?, bs: FloatArray?, t: Long, out: MutableList<Act>): EngineState {
         if (f == null || f.size < 478) {
             resetEyes(out); lastT = -1L; raw.forEach { it.reset() }
             val calibrating = phase != "ready"
@@ -350,9 +448,13 @@ class EyeEngine(private val settings: EyeSettings) {
 
         // ---- Bakis ozellikleri ----
         val ga = irisOffset(f, IRIS_A, A_OUT, A_IN); val gb = irisOffset(f, IRIS_B, B_OUT, B_IN)
-        val rv = floatArrayOf(ga[0], ga[1], gb[0], gb[1], hx, hy, ra, rb)
-        val sm = FloatArray(8) { raw[it].filter(rv[it], t) }
-        val feat = floatArrayOf(0f, sm[0], sm[1], sm[2], sm[3], sm[4], sm[5], sm[6], sm[7])
+        // MediaPipe bakis yonu (goz-kafa icinde): x = kisinin soluna dogru +, y = asagi +
+        val b8 = bs ?: FloatArray(8)
+        val bxA = b8[0] - b8[1]; val byA = b8[3] - b8[2]
+        val bxB = b8[5] - b8[4]; val byB = b8[7] - b8[6]
+        val rv = floatArrayOf(ga[0], ga[1], gb[0], gb[1], hx, hy, ra, rb, bxA, byA, bxB, byB)
+        val sm = FloatArray(NRAW) { raw[it].filter(rv[it], t) }
+        val feat = FloatArray(NRAW + 1) { if (it == 0) 0f else sm[it - 1] }
 
         // ---- Kalibrasyon akisi ----
         if (phase != "ready") {
@@ -413,7 +515,7 @@ class EyeEngine(private val settings: EyeSettings) {
                         }
                         if (phaseT > CENTER_SKIP && bothOpen) {
                             val m = models[SEL_BOTH]
-                            if (m != null) centerPred += m.predict(feats(feat, SEL_BOTH))
+                            if (m != null) centerPred += m.predict(fX(feat, SEL_BOTH), fY(feat, SEL_BOTH))
                         }
                         return calib("Hizli merkezleme", "Ortadaki noktaya bak\n(Tam kalibrasyon: uygulamada 'Goz kalibrasyonu yap')",
                             p = phaseT.toFloat() / CENTER_MS, target = true)
@@ -444,14 +546,20 @@ class EyeEngine(private val settings: EyeSettings) {
             dragging && st == "winkR" -> if (swap) SEL_B else SEL_A // sag kapali: sol gozle takip
             else -> -1
         }
-        if (sel >= 0) predict(feat, sel)?.let { p ->
+        // Tek goz kapanmaya baslarken (kirpma oncesi) kapak/bakis ozellikleri bozulur: imleci dondur ki tik dogru yere gitsin
+        val asym = min(rR, rL) < 0.9f * max(rR, rL)
+        // Goz kirpma / kapama bitince ozellikler (yumusatma gecikmesi) birkac kare kayar: imleci kisa sure dondur
+        if (st != "open" && st != "mid") settleUntil = t + 300
+        val settling = t < settleUntil && !headMode() && !dragging
+        if (sel >= 0 && !settling && !(asym && !dragging && !headMode())) predict(feat, sel)?.let { p ->
             val hm = headMode()
-            val nx = if (hm) hfx.filter(p[0], t) else fx.filter(p[0], t)
-            val ny = if (hm) hfy.filter(p[1], t) else fy.filter(p[1], t)
+            val q = if (hm) floatArrayOf(hfx.filter(p[0], t), hfy.filter(p[1], t)) else fixation(p)
+            val nx = q[0]; val ny = q[1]
             if (hypot(nx - cx, ny - cy) > (if (hm) 0.003f else settings.eyeDeadzone)) { cx = nx; cy = ny }
             if (bothOpen) { hist.addLast(TPoint(cx, cy, t)); while (hist.size > 20) hist.removeFirst() }
         }
-        val stable = hist.lastOrNull { t - it.t > 180 } ?: hist.firstOrNull() ?: TPoint(cx, cy, t)
+        // Tik/surukle noktasi: gozler son kez rahat acikken bakilan yer (kapanma basladiktan sonraki kayma sayilmaz)
+        val stable = hist.lastOrNull { it.t <= lastOpenT - 120 } ?: hist.firstOrNull() ?: TPoint(cx, cy, t)
 
         var held = t - eyeSince
         if (st != eyeState && !(st == "mid" && eyeState != "open")) {
@@ -480,6 +588,8 @@ class EyeEngine(private val settings: EyeSettings) {
             out += Act.DragMove(cx, cy)
             return EngineState(true, cx, cy, mode = "drag", text = "Surukle (sag gozu ac: birak)")
         }
+
+        if (st == "open" && !asym && eyeState == "open") lastOpenT = t
 
         // ---- Kenarda bekle = kaydir ----
         // Sadece bilerek kenara bakinca: tahmin ekranin cok disindaysa (takip bozuk) kaydirma yok

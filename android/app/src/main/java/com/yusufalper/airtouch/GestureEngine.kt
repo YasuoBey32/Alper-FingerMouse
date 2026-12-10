@@ -119,8 +119,16 @@ class PoseDebounce(private val need: Int = 4) {
     fun reset() { cand = Pose.NONE; count = 0; stable = Pose.NONE }
 }
 
+/** El motorunun okudugu ayarlar (testte sahte ayarla calisir). */
+interface HandSettings {
+    val margin: Float
+    val scrollSpeed: Float
+    val flickSens: Float
+    val flickInvert: Boolean
+}
+
 /** Kaynaktan bagimsiz hareket makinesi. Koordinatlar ekranin 0..1 araligi. */
-class GestureEngine(private val settings: Settings) {
+class GestureEngine(private val settings: HandSettings) {
     companion object {
         const val TAP_MAX_MS = 280L
         const val HOLD_MS = 900L
@@ -128,6 +136,9 @@ class GestureEngine(private val settings: Settings) {
         const val BACK_HOLD_MS = 1000L
         const val PAUSE_HOLD_MS = 1000L
         const val COOLDOWN_MS = 900L
+        const val EDGE = 0.04f
+        const val FAR_K = 4.6f       // uzak modda bolge genisligi = el boyu * FAR_K
+        const val MIN_HAND = 0.022f  // bundan kucuk el (cok uzak) yok sayilir
         // AccessibilityService.GLOBAL_ACTION_* degerleri
         const val BACK = 1; const val HOME = 2; const val RECENTS = 3; const val NOTIFICATIONS = 4
     }
@@ -182,16 +193,30 @@ class GestureEngine(private val settings: Settings) {
         deb.reset(); scrolledThisV = false; peaceLost = -1
     }
 
-    /** Dikey: el alt kenarda kaybolmasin diye alan yukari kaydirildi (ekranin altina el kadrajdan cikmadan ulasilir). */
-    private fun mapY(v: Float): Float {
-        val m = settings.margin
-        val top = m * 0.6f; val bottom = 1f - m * 1.8f
-        return ((v - top) / (bottom - top)).coerceIn(0f, 1f)
-    }
+    // ---- Imlec haritasi ----
+    // Yakin el: kameranin orta bolgesi tum ekrana (eski davranis). Uzak el: kadrajda kucuk kaldigi icin
+    // el boyuna gore kuculen, eli takip eden bir "touchpad" bolgesi; boylece uzaktan da tum ekran az hareketle gezilir.
+    // Kenar payi: ekran kenarinin %4'u icin eli kadrajin kenarina kadar goturmek gerekmez (koseler kolay).
+    private var handSize = -1f
+    private var ancX = 0.5f; private var ancY = 0.44f
 
-    private fun map(v: Float): Float {
+    private fun edge(v: Float) = ((v - EDGE) / (1f - 2f * EDGE)).coerceIn(0f, 1f)
+
+    private fun mapXY(px: Float, py: Float): FloatArray {
         val m = settings.margin
-        return ((v - m) / (1f - 2f * m)).coerceIn(0f, 1f)
+        val wNear = 1f - 2f * m
+        val top = m * 1.1f; val bottom = 1f - m * 1.8f   // ust: isaret parmagi kadrajdan tasmadan ust kenara ulasilsin
+        val hNear = bottom - top
+        val w = (handSize * FAR_K).coerceIn(0.2f, wNear)
+        if (w >= wNear - 1e-4f) {
+            ancX = 0.5f; ancY = (top + bottom) / 2
+            return floatArrayOf(edge((px - m) / wNear), edge((py - top) / hNear))
+        }
+        val h = w * hNear / wNear
+        // Bolge eli takip eder: el bolgenin disina cikarsa bolge el ile birlikte kayar (imlec kenarda kalir)
+        if (px < ancX - w / 2) ancX = px + w / 2 else if (px > ancX + w / 2) ancX = px - w / 2
+        if (py < ancY - h / 2) ancY = py + h / 2 else if (py > ancY + h / 2) ancY = py - h / 2
+        return floatArrayOf(edge((px - (ancX - w / 2)) / w), edge((py - (ancY - h / 2)) / h))
     }
 
     fun update(h: Hand?, t: Long, out: MutableList<Act>): EngineState {
@@ -201,19 +226,23 @@ class GestureEngine(private val settings: Settings) {
             if (t - lostSince > 250) {
                 if (dragging) out += Act.DragEnd(cx, cy)
                 dragging = false
-                resetHand(); fx.reset(); fy.reset(); handSince = -1
+                resetHand(); fx.reset(); fy.reset(); handSince = -1; handSize = -1f
             }
             return EngineState(false, cx, cy, Pose.NONE, if (paused) "paused" else "idle", 0f, paused)
         }
         lostSince = -1
         if (handSince < 0) handSince = t
         val raw = HandMath.pose(h)
-        // Kenara tasan / cok kucuk (uzak) el: yanlis algilama riski, eylem yok
-        val inFrame = h.all { it[0] in 0.02f..0.98f && it[1] in 0.02f..0.98f } && HandMath.palm(h) > 0.05f
+        // El boyu (donmeye dayanikli), yumusatilmis: uzak modun bolge genisligi buna bagli
+        val hs = HandMath.scale(h)
+        handSize = if (handSize < 0) hs else handSize + (hs - handSize) * 0.08f
+        // Cok kucuk el ya da bilek/isaret/basparmak kadrajin disinda: eylem yok (kenarda diger parmaklar tasabilir)
+        val key = intArrayOf(Lm.WRIST, Lm.THUMB_TIP, Lm.INDEX_MCP, Lm.INDEX_TIP, Lm.MIDDLE_TIP)
+        val inFrame = key.all { h[it][0] in -0.02f..1.02f && h[it][1] in -0.02f..1.02f } && HandMath.palm(h) > MIN_HAND
         if (t - handSince < WARMUP_MS || !inFrame) {
             deb.update(Pose.NONE); holdPose = Pose.NONE
             if (pinchStart < 0) {
-                val a0 = h[Lm.INDEX_MCP]; cx = fx.filter(map(a0[0]), t); cy = fy.filter(mapY(a0[1]), t)
+                val a0 = h[Lm.INDEX_MCP]; val q0 = mapXY(a0[0], a0[1]); cx = fx.filter(q0[0], t); cy = fy.filter(q0[1], t)
                 return EngineState(true, cx, cy, Pose.NONE, if (paused) "paused" else "idle", 0f, paused)
             }
         }
@@ -252,8 +281,9 @@ class GestureEngine(private val settings: Settings) {
 
         // ---- Imlec: isaret parmagi kok eklemi (pinch sirasinda zipla(ma)z) ----
         val a = h[Lm.INDEX_MCP]
-        val tx = fx.filter(map(a[0]), t)
-        val ty = fy.filter(mapY(a[1]), t)
+        val q = mapXY(a[0], a[1])
+        val tx = fx.filter(q[0], t)
+        val ty = fy.filter(q[1], t)
         val pinchL = left.update(HandMath.pinch(h, Lm.INDEX_TIP))
         val pinchR = right.update(HandMath.pinch(h, Lm.MIDDLE_TIP)) && !pinchL
 
