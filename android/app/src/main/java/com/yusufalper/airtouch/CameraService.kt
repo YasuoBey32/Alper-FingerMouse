@@ -204,6 +204,7 @@ class CameraService : LifecycleService() {
             val t = SystemClock.uptimeMillis()
             val res = fl.detectForVideo(BitmapImageBuilder(frame).build(), t)
             val pts: List<FloatArray>? = res.faceLandmarks().firstOrNull()?.map { floatArrayOf(it.x(), it.y()) }
+            val acts = ArrayList<Act>()
             // Bakis blendshape'leri: [inR, outR, upR, downR, inL, outL, upL, downL]
             val bs = FloatArray(8)
             val names = arrayOf("eyeLookInRight", "eyeLookOutRight", "eyeLookUpRight", "eyeLookDownRight",
