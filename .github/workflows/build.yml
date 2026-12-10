@@ -32,7 +32,7 @@ jobs:
           AIRTOUCH_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           AIRTOUCH_KEY_PASS: ${{ secrets.KEYSTORE_PASS }}
           AIRTOUCH_KEY_ALIAS: airtouch
-        run: gradle --no-daemon assembleRelease
+        run: gradle --no-daemon testReleaseUnitTest assembleRelease
       - run: cp android/app/build/outputs/apk/release/app-release.apk AirTouch.apk
       - uses: actions/upload-artifact@v4
         with: { name: AirTouch-android, path: AirTouch.apk }

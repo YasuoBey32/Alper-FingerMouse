@@ -28,12 +28,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var a11yBtn: Button
     private lateinit var startBtn: Button
+    private lateinit var radarSw: Switch
+    private lateinit var eyeSw: Switch
     private val dp get() = resources.displayMetrics.density
     private val accent = Color.rgb(0, 229, 160)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
+        // 1.12: radar ve goz modu ayni anda acik kalmisa (eski surum) goz modu kazanir; radar Baslat'i ele geciriyordu
+        if (settings.radarMode && settings.eyeMode) settings.radarMode = false
         setContentView(build())
         AirBus.statusListener = { runOnUiThread { refresh() } }
         CrashLog.install(this)
@@ -59,6 +63,7 @@ class MainActivity : AppCompatActivity() {
         startBtn.text = when {
             AirBus.running -> "AirTouch'ı durdur"
             settings.radarMode -> "📡 Radar'ı başlat"
+            settings.eyeMode -> "👁 Göz modunu başlat"
             else -> "AirTouch'ı başlat"
         }
         val err = AirBus.lastError
@@ -67,7 +72,9 @@ class MainActivity : AppCompatActivity() {
             settings.radarMode && !AirBus.running -> "Radar modu açık. Başlat'a basınca kamera açılır, kadrajdaki herkes algılanır."
             !a11yOn() -> "Önce erişilebilirlik iznini aç: Ayarlar → Erişilebilirlik → Yüklü uygulamalar → AirTouch."
             !cam -> "Kamera izni gerekli."
+            AirBus.running && settings.eyeMode -> "Göz modu aktif. Kafanı çevir = imleç, sağ göz kırp = tıkla, sol göz kırp = geri."
             AirBus.running -> "Aktif. Uygulamadan çıkabilirsin; imleç her ekranda çalışır."
+            settings.eyeMode -> "Göz modu açık. Başlat'a bas, ortadaki noktaya 1.5 sn bak."
             else -> "Hazır."
         }
     }
@@ -154,14 +161,17 @@ class MainActivity : AppCompatActivity() {
         for ((g, a) in guide) root.addView(row(g, a))
 
         root.addView(header("📡  Radar modu (insan algılama)"))
-        root.addView(switch("Radar modunu aç (el kontrolü yerine)", settings.radarMode) {
+        radarSw = switch("Radar modunu aç (el kontrolü yerine)", settings.radarMode) {
             settings.radarMode = it
             if (it) {
+                // Radar ve goz modu ayni anda olmaz: biri acilinca digeri kapanir
+                if (::eyeSw.isInitialized && eyeSw.isChecked) eyeSw.isChecked = false
                 if (AirBus.running) CameraService.stop(this)
                 openRadar()
             }
             refresh()
-        })
+        }
+        root.addView(radarSw)
         val radarGuide = listOf(
             "👥  Kadrajdaki herkes" to "Ön ya da arka kamerada görünen tüm insanlar kutulanır, her birine numara verilir",
             "🧑  Yüz görünüyorsa" to "Yaş (aralıkla) + erkek / kadın, yüzde kaç emin olduğuyla",
@@ -178,25 +188,28 @@ class MainActivity : AppCompatActivity() {
         root.addView(switch("Arka kamerayla başla", settings.radarBack) { settings.radarBack = it })
 
         root.addView(header("👁  Göz modu (sadece gözle)"))
-        root.addView(switch("Sadece gözle kontrol et (el yerine)", settings.eyeMode) {
+        eyeSw = switch("Göz modunu aç (el yerine yüz / göz ile kontrol)", settings.eyeMode) {
             settings.eyeMode = it
+            if (it && radarSw.isChecked) radarSw.isChecked = false
             if (AirBus.running) { CameraService.stop(this); status.postDelayed({ CameraService.start(this) }, 700) }
-        })
-        root.addView(button("🎯  Göz kalibrasyonu yap") {
+            refresh()
+        }
+        root.addView(eyeSw)
+        root.addView(button("🎯  Göz bakışı kalibrasyonu (sadece bakış imlecinde)") {
             settings.eyeCalNeeded = true
             if (AirBus.running && settings.eyeMode) { CameraService.stop(this); status.postDelayed({ CameraService.start(this) }, 700) }
             else Toast.makeText(this, "Göz modunu açıp başlatınca kalibrasyon ekranı gelecek", Toast.LENGTH_LONG).show()
         })
         val eyeGuide = listOf(
-            "🎯  İlk açılışta 9 noktaya gözünle bak" to "Kalibrasyon (kaydedilir, butonla yenilenir)",
+            "🎯  Başlarken ortadaki noktaya bak" to "Merkez ayarı (1.5 sn)",
+            "🙂  Kafanı hafifçe sağa / sola / yukarı / aşağı çevir" to "İmleç o yöne gider",
             "🧲  Yeşil çerçeve" to "Tıklama o simgeye yapışır",
-            "👀  Kafan sabit, sadece gözünle bak" to "İmleç oraya gider",
             "😉  Sağ gözü kısa kırp" to "Tıkla / aç",
             "😉  Sağ gözü uzun kapalı tut (0.7 sn)" to "Sürükle: sol gözle taşı, sağ gözü açınca bırak",
             "😜  Sol gözü kırp" to "Geri",
             "⬇️  İmleci alt / üst kenarda 1.2 sn tut" to "Aşağı / yukarı kaydır (ayardan kapatılır)",
-            "😑  İki gözü 1.5 sn kapat" to "Yeniden merkezle (ortaya bak)",
-            "😌  Normal göz kırpma" to "Sayılmaz",
+            "😑  İki gözü 2 sn kapat" to "Yeniden merkezle (ortaya bak)",
+            "😌  Normal göz kırpma, gülümseme, aşağı bakma" to "Sayılmaz",
         )
         for ((g, a2) in eyeGuide) root.addView(row(g, a2))
         root.addView(slider("Dikey hassasiyet (aşağı/yukarı yetişmiyorsa artır)", ((settings.eyeVGain - 0.8f) / 1.2f * 100).toInt()) {
@@ -205,8 +218,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(slider("Yatay hassasiyet", ((settings.eyeHGain - 0.8f) / 1.2f * 100).toInt()) {
             settings.eyeHGain = 0.8f + it / 100f * 1.2f
         })
-        root.addView(switch("İmleci gözle değil kafayla yönet", settings.eyeCursor == "head") {
+        root.addView(switch("İmleci kafayla yönet (önerilen, kapalı = göz bakışı, deneysel)", settings.eyeCursor == "head") {
             settings.eyeCursor = if (it) "head" else "gaze"
+            if (!it) settings.eyeCalNeeded = true
+        })
+        root.addView(slider("Kafa hassasiyeti (az çevirip çok gitsin istiyorsan artır)", ((settings.eyeHeadGain - 0.5f) / 1.5f * 100).toInt()) {
+            settings.eyeHeadGain = 0.5f + it / 100f * 1.5f
         })
         root.addView(switch("Sağ / sol gözü ters çevir", settings.eyeSwap) { settings.eyeSwap = it })
         root.addView(switch("Mıknatıs: tıklamayı en yakın simgeye yapıştır", settings.eyeSnap) { settings.eyeSnap = it })

@@ -2,7 +2,7 @@ package com.yusufalper.airtouch
 
 import android.content.Context
 
-class Settings(ctx: Context) {
+class Settings(ctx: Context) : EyeSettings {
     private val p = ctx.getSharedPreferences("airtouch", Context.MODE_PRIVATE)
 
     /** Kamera kenar boslugu: buyudukce imlec daha hassas (az el hareketiyle tum ekran). */
@@ -43,17 +43,17 @@ class Settings(ctx: Context) {
         set(v) = p.edit().putFloat("iris", v).apply()
 
     /** Goz imleci olu bolgesi (ekran orani): buyudukce daha sabit, daha az hassas. */
-    var eyeDeadzone: Float
+    override var eyeDeadzone: Float
         get() = p.getFloat("eyeDead", 0.012f)
         set(v) = p.edit().putFloat("eyeDead", v).apply()
 
     /** Kayitli goz kalibrasyonu (3 model). */
-    var eyeCal: String
+    override var eyeCal: String
         get() = p.getString("eyeCal", "") ?: ""
         set(v) = p.edit().putString("eyeCal", v).apply()
 
     /** Bir sonraki baslangicta tam kalibrasyon yap. */
-    var eyeCalNeeded: Boolean
+    override var eyeCalNeeded: Boolean
         get() = p.getBoolean("eyeCalNeeded", true)
         set(v) = p.edit().putBoolean("eyeCalNeeded", v).apply()
 
@@ -62,33 +62,33 @@ class Settings(ctx: Context) {
         get() = p.getBoolean("eyeSnap", true)
         set(v) = p.edit().putBoolean("eyeSnap", v).apply()
 
-    /** Imlec kaynagi: "head" (bas donusu, varsayilan) ya da "gaze" (saf goz bakisi, deneysel). */
-    var eyeCursor: String
-        get() = p.getString("eyeCursor2", "gaze") ?: "gaze"
-        set(v) = p.edit().putString("eyeCursor2", v).apply()
+    /** Imlec kaynagi: "head" (bas donusu, varsayilan, en saglam) ya da "gaze" (goz bakisi, kalibrasyonlu). 1.12: varsayilan head. */
+    override var eyeCursor: String
+        get() = p.getString("eyeCursor3", "head") ?: "head"
+        set(v) = p.edit().putString("eyeCursor3", v).apply()
 
     /** Goz modu dikey / yatay hassasiyet (merkez etrafinda genisletme). */
-    var eyeVGain: Float
+    override var eyeVGain: Float
         get() = p.getFloat("eyeVGain", 1.15f)
         set(v) = p.edit().putFloat("eyeVGain", v).apply()
-    var eyeHGain: Float
+    override var eyeHGain: Float
         get() = p.getFloat("eyeHGain", 1.05f)
         set(v) = p.edit().putFloat("eyeHGain", v).apply()
 
     /** Bas modu hassasiyeti (carpan). */
-    var eyeHeadGain: Float
+    override var eyeHeadGain: Float
         get() = p.getFloat("eyeHeadGain", 1f)
         set(v) = p.edit().putFloat("eyeHeadGain", v).apply()
 
     /** Kenara bakinca kaydir. */
-    var eyeEdgeScroll: Boolean
+    override var eyeEdgeScroll: Boolean
         get() = p.getBoolean("eyeEdgeScroll", true)
         set(v) = p.edit().putBoolean("eyeEdgeScroll", v).apply()
 
     /** Sag/sol goz ters algilaniyorsa. */
-    var eyeSwap: Boolean
-        get() = p.getBoolean("eyeSwap", false)
-        set(v) = p.edit().putBoolean("eyeSwap", v).apply()
+    override var eyeSwap: Boolean
+        get() = p.getBoolean("eyeSwap2", false)
+        set(v) = p.edit().putBoolean("eyeSwap2", v).apply()
 
     /** Radar modu: Baslat'a basinca el kontrolu yerine insan algilama radari acilir. */
     var radarMode: Boolean

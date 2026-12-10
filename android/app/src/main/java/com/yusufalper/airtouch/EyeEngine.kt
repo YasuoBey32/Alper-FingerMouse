@@ -21,18 +21,41 @@ import kotlin.math.sqrt
  * Iki goz, yalniz sag, yalniz sol icin ayri model (goz kirparken acik gozle takip surer).
  * Kalibrasyon kaydedilir; her acilista 1 noktali hizli merkezleme yapilir.
  */
-class EyeEngine(private val settings: Settings) {
+/** Goz motorunun okudugu ayarlar (testte sahte ayarla calisir). */
+interface EyeSettings {
+    var eyeCal: String
+    var eyeCalNeeded: Boolean
+    val eyeCursor: String
+    val eyeHeadGain: Float
+    val eyeHGain: Float
+    val eyeVGain: Float
+    val eyeDeadzone: Float
+    val eyeEdgeScroll: Boolean
+    val eyeSwap: Boolean
+}
+
+class EyeEngine(private val settings: EyeSettings) {
 
     companion object {
-        // Face Mesh (478 nokta). A = kisinin SAG gozu, B = SOL gozu (anatomik; aynalama indeksi degistirmez)
+        // Face Mesh (478 nokta). Indeksler goruntudeki konuma baglidir: 33/133 her zaman goruntunun SOLundaki goz.
+        // Kare aynalandigi icin (ayna gibi) goruntunun solundaki goz = kisinin SOL gozu. A = sol, B = sag.
+        // (1.11 ve oncesi bunu ters kabul ediyordu: sag goz kirpinca geri, sol goz kirpinca tik oluyordu.)
         const val NOSE = 1
         const val A_OUT = 33; const val A_IN = 133
         const val B_IN = 362; const val B_OUT = 263
         val IRIS_A = intArrayOf(468, 469, 470, 471, 472)
         val IRIS_B = intArrayOf(473, 474, 475, 476, 477)
 
-        const val CLOSED = 0.50f; const val OPEN = 0.30f
-        const val TAP_MIN = 200L; const val TAP_MAX = 700L; const val BACK_MAX = 1200L
+        // Goz acikligi orani (EAR / kisinin acik goz seviyesi). Test verisi: acik ~1, asagi bakis ~0.55,
+        // gulumseme ~0.8, kirpilan goz < 0.65, iki goz kapali ~0.15
+        const val R_CLOSED = 0.38f   // iki goz da bunun altinda: kapali
+        const val R_WINK = 0.70f     // kirpilan goz bunun altinda
+        const val R_OPEN = 0.74f     // iki goz acik sayilmasi icin
+        const val R_OTHER = 0.55f    // kirparken diger goz en az bu kadar acik (kirpan diger gozu de kisar)
+        const val R_REL = 0.8f      // kirpilan / acik goz orani bunun altinda
+        const val R_DIFF = 0.18f     // ve aradaki fark en az bu kadar
+        const val YAW_EAR = 1.1f     // bas donunce kameraya yakin gozun EAR'i buyur: telafi katsayisi
+        const val TAP_MIN = 150L; const val TAP_MAX = 700L; const val BACK_MAX = 1200L
         const val EDGE_HOLD = 1200L; const val EDGE_REPEAT = 900L
 
         const val INTRO_MS = 3000L; const val PT_MS = 1700L; const val PT_SKIP = 650L
@@ -48,7 +71,7 @@ class EyeEngine(private val settings: Settings) {
         val STD_FLOOR = floatArrayOf(0.02f, 0.015f, 0.06f, 0.06f, 0.03f)
         const val SWEEP = 9; const val SWEEP_MS = 5000L
         fun tgt(pt: Int): FloatArray = if (pt >= SWEEP) PTS[0] else PTS[pt]
-        const val RECENTER_HOLD = 1500L
+        const val RECENTER_HOLD = 2000L
         const val SEL_BOTH = 0; const val SEL_A = 1; const val SEL_B = 2
     }
 
@@ -152,8 +175,11 @@ class EyeEngine(private val settings: Settings) {
     private var resultText = ""; private var resultOk = true
 
     // Gozler
-    private var refA = -1f; private var refB = -1f
-    private var a = 0f; private var b = 0f   // kapaklik 0 acik .. 1 kapali
+    private var refA = -1f; private var refB = -1f; private var eyeFrames = 0
+    private var ra = 1f; private var rb = 1f   // goz acikligi orani (1 = kisinin normal acik gozu)
+    private var a = 0f; private var b = 0f     // kapaklik 0 acik .. 1 kapali (gosterim)
+    private var closedSince = -1L
+    private val histA = ArrayDeque<Float>(); private val histB = ArrayDeque<Float>()
     private var eyeState = "open"; private var eyeSince = 0L; private var fired = false
     private var dragging = false
     private var edgeSince = -1L; private var edgeLast = 0L
@@ -190,11 +216,12 @@ class EyeEngine(private val settings: Settings) {
         return floatArrayOf((ix - mx) / w, (iy - my) / w)
     }
 
-    private fun closeness(e: Float, ref: Float) = ((0.85f - e / max(1e-4f, ref)) / 0.45f).coerceIn(0f, 1f)
+    private fun refUpd(ref: Float, e: Float) = if (e > ref) ref + (e - ref) * 0.08f else ref - (ref - e) * 0.004f
 
     private fun resetEyes(out: MutableList<Act>) {
         if (dragging) out += Act.DragEnd(cx, cy)
-        dragging = false; eyeState = "open"; fired = false; edgeSince = -1L
+        dragging = false; eyeState = "open"; fired = false; edgeSince = -1L; closedSince = -1L
+        histA.clear(); histB.clear()
     }
 
     /** Bas modu (varsayilan): imlec bas donusunu izler, kirpmalar gozden. Saf bakis ayarda (deneysel). */
@@ -276,7 +303,7 @@ class EyeEngine(private val settings: Settings) {
     fun update(f: List<FloatArray>?, blinkA: Float, blinkB: Float, t: Long, out: MutableList<Act>): EngineState {
         val st = step(f, t, out)
         val sw = settings.eyeSwap
-        val r = ((if (sw) b else a) * 100).toInt(); val l = ((if (sw) a else b) * 100).toInt()
+        val r = ((if (sw) a else b) * 100).toInt(); val l = ((if (sw) b else a) * 100).toInt()
         val dbg = if (f == null) "yuz yok" else "sag %$r sol %$l " + if (headMode()) "bas" else "goz"
         return st.copy(debug = dbg)
     }
@@ -291,23 +318,39 @@ class EyeEngine(private val settings: Settings) {
         val dt = if (lastT < 0) 0L else min(100L, t - lastT); lastT = t
         if (paused) return EngineState(true, cx, cy, mode = "idle", paused = true)
 
-        // ---- Goz kapakligi (EAR / kisinin acik goz seviyesi) ----
-        val ea = ear(f, A_OUT, A_IN, intArrayOf(160, 159, 158), intArrayOf(144, 145, 153))
-        val eb = ear(f, B_OUT, B_IN, intArrayOf(387, 386, 385), intArrayOf(373, 374, 380))
-        if (refA < 0) { refA = ea; refB = eb }
-        refA = if (ea > refA) refA + (ea - refA) * 0.3f else refA - (refA - ea) * 0.004f
-        refB = if (eb > refB) refB + (eb - refB) * 0.3f else refB - (refB - eb) * 0.004f
-        a = 0.5f * a + 0.5f * closeness(ea, refA); b = 0.5f * b + 0.5f * closeness(eb, refB)
-        val swap = settings.eyeSwap
-        val right = if (swap) b else a; val left = if (swap) a else b
-        val bothOpen = a < OPEN && b < OPEN
-
-        // ---- Bakis ozellikleri ----
-        val ga = irisOffset(f, IRIS_A, A_OUT, A_IN); val gb = irisOffset(f, IRIS_B, B_OUT, B_IN)
+        // ---- Bas yonu (gaze ve bas modu icin) ----
         val iod = max(0.02f, hypot(f[A_OUT][0] - f[B_OUT][0], f[A_OUT][1] - f[B_OUT][1]))
         val hx = (f[NOSE][0] - (f[A_OUT][0] + f[B_OUT][0]) / 2) / iod
         val hy = (f[NOSE][1] - (f[A_OUT][1] + f[B_OUT][1]) / 2) / iod
-        val rv = floatArrayOf(ga[0], ga[1], gb[0], gb[1], hx, hy, ea / max(1e-4f, refA), eb / max(1e-4f, refB))
+
+        // ---- Goz acikligi: her goz kendi acik seviyesine oranla ----
+        val ea0 = ear(f, A_OUT, A_IN, intArrayOf(160, 159, 158), intArrayOf(144, 145, 153))
+        val eb0 = ear(f, B_OUT, B_IN, intArrayOf(387, 386, 385), intArrayOf(373, 374, 380))
+        // Bas yana donunce burnun dondugu taraftaki goz kameraya yaklasir, EAR'i buyur: telafi et
+        val ea = if (hx < 0f) ea0 / (1f + YAW_EAR * -hx) else ea0
+        val eb = if (hx > 0f) eb0 / (1f + YAW_EAR * hx) else eb0
+        eyeFrames++
+        if (refA < 0) { refA = ea; refB = eb }
+        if (eyeFrames < 12) { refA = max(refA, ea); refB = max(refB, eb) }
+        else {
+            // Acik seviyesini sadece iki goz benzerken guncelle (kirparken tek goz seviyesi bozulmasin)
+            val qa = ea / refA; val qb = eb / refB
+            if (min(qa, qb) / max(1e-4f, max(qa, qb)) > 0.85f && min(qa, qb) > 0.6f) { refA = refUpd(refA, ea); refB = refUpd(refB, eb) }
+        }
+        // Gurultu: 3 karelik medyan (tek kare sicramalarini atar) + yumusatma
+        histA.addLast(ea / max(1e-4f, refA)); histB.addLast(eb / max(1e-4f, refB))
+        while (histA.size > 3) histA.removeFirst(); while (histB.size > 3) histB.removeFirst()
+        ra = 0.5f * ra + 0.5f * histA.sorted()[histA.size / 2]; rb = 0.5f * rb + 0.5f * histB.sorted()[histB.size / 2]
+        a = (1f - ra).coerceIn(0f, 1f); b = (1f - rb).coerceIn(0f, 1f)
+        val swap = settings.eyeSwap
+        val rR = if (swap) ra else rb; val rL = if (swap) rb else ra   // varsayilan: B = sag goz
+        val closedNow = rR < R_CLOSED && rL < R_CLOSED
+        // Imlec/kalibrasyon icin goz "kullanilabilir": kirpma ya da kapali degil (asagi bakinca kapak iner, sayilir)
+        val bothOpen = rR > 0.45f && rL > 0.45f && min(rR, rL) > 0.75f * max(rR, rL)
+
+        // ---- Bakis ozellikleri ----
+        val ga = irisOffset(f, IRIS_A, A_OUT, A_IN); val gb = irisOffset(f, IRIS_B, B_OUT, B_IN)
+        val rv = floatArrayOf(ga[0], ga[1], gb[0], gb[1], hx, hy, ra, rb)
         val sm = FloatArray(8) { raw[it].filter(rv[it], t) }
         val feat = floatArrayOf(0f, sm[0], sm[1], sm[2], sm[3], sm[4], sm[5], sm[6], sm[7])
 
@@ -382,19 +425,23 @@ class EyeEngine(private val settings: Settings) {
 
         // ---- Goz durumu ----
         val st = when {
-            // Tek goz kirparken diger goz de biraz kisilir: mutlak degil fark onemli
-            right > 0.45f && right - left > 0.25f -> "winkR"
-            left > 0.45f && left - right > 0.25f -> "winkL"
-            right > CLOSED && left > CLOSED -> "both"
-            bothOpen -> "open"
-            else -> if (eyeState == "open") "mid" else eyeState
+            closedNow -> "both"
+            // Tek goz kirparken diger goz de biraz kisilir: mutlak degil oran onemli
+            rR < R_WINK && rL > R_OTHER && rR < R_REL * rL && rL - rR > R_DIFF -> "winkR"
+            rL < R_WINK && rR > R_OTHER && rL < R_REL * rR && rR - rL > R_DIFF -> "winkL"
+            // Kirpma surerken kapali goz biraz aralansa da durumu koru (histerezis)
+            eyeState == "winkR" && rR < 0.8f && rR < 0.85f * rL && rL > R_OTHER -> "winkR"
+            eyeState == "winkL" && rL < 0.8f && rL < 0.85f * rR && rR > R_OTHER -> "winkL"
+            eyeState == "both" && rR < 0.6f && rL < 0.6f -> "both"
+            rR > R_OPEN && rL > R_OPEN -> "open"
+            else -> "mid"   // asagi bakis, gulumseme, gecis: hicbir eylem yok
         }
 
         // ---- Imlec: iki goz acikken iki gozle, surukleme sirasinda acik gozle ----
         val sel = when {
             headMode() -> if (st == "both") -1 else SEL_BOTH
             bothOpen -> SEL_BOTH
-            dragging && st == "winkR" -> if (swap) SEL_A else SEL_B // sag kapali: sol gozle takip
+            dragging && st == "winkR" -> if (swap) SEL_B else SEL_A // sag kapali: sol gozle takip
             else -> -1
         }
         if (sel >= 0) predict(feat, sel)?.let { p ->
@@ -416,8 +463,9 @@ class EyeEngine(private val settings: Settings) {
             fired = eyeState == "both" // iki goz kapali -> tek goze gecis (dogal kirpma sonu) sayilmaz
             eyeState = st; eyeSince = t; held = 0
         }
-        // Iki goz 1.5 sn kapali: hizli merkezleme (imlec kaydiysa)
-        if (eyeState == "both" && !fired && held >= RECENTER_HOLD) {
+        // Iki goz 2 sn kesintisiz kapali: hizli merkezleme (imlec kaydiysa)
+        if (!closedNow) closedSince = -1L else if (closedSince < 0) closedSince = t
+        if (eyeState == "both" && !fired && closedSince >= 0 && t - closedSince >= RECENTER_HOLD) {
             fired = true; out += Act.Haptic(40)
             phase = "center"; phaseT = 0; centerPred.clear()
             return calib("Hizli merkezleme", "Ortadaki noktaya bak", target = true)

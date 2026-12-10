@@ -41,6 +41,48 @@ for round in 1 2; do
   adb pull $D/results.txt smoke/t2_round${round}.txt || { echo "T2 R$round sonuc yok: HATA" >> smoke/summary.txt; fail=1; }
   adb shell input keyevent BACK; sleep 3
 done
+# ===== TEST 3: goz modu (anahtarlar birbirini kapatir, goz modu servisi acilir, cokme yok) =====
+adb shell settings put secure enabled_accessibility_services $P/$P.GestureAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+adb shell am force-stop $P; sleep 1
+adb shell am start -n $P/.MainActivity; sleep 4
+findSw() { # $1 metin: bulana kadar asagi kaydir, "x y checked" yazar
+  for k in $(seq 1 12); do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml smoke/ui.xml >/dev/null 2>&1
+    r=$(python3 -c "
+import re
+s=open('smoke/ui.xml',encoding='utf-8').read()
+for m in re.finditer(r'<node [^>]*>',s):
+  n=m.group(0)
+  if '$1' in n:
+    b=re.search(r'bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n); c=re.search(r'checked=\"(\w+)',n)
+    x1,y1,x2,y2=map(int,b.groups()); print((x1+x2)//2,(y1+y2)//2,c.group(1)); break")
+    [ -n "$r" ] && { echo $r; return; }
+    adb shell input swipe 500 1500 500 700 300; sleep 1
+  done
+}
+r=$(findSw "Göz modunu aç"); echo "goz anahtari: $r" >> smoke/summary.txt
+set -- $r; [ "$3" = false ] && adb shell input tap $1 $2; sleep 2
+r=$(findSw "Göz modunu aç"); set -- $r; [ "$3" = true ] && echo "T3 goz modu acildi: OK" >> smoke/summary.txt || { echo "T3 goz modu acilmadi: HATA" >> smoke/summary.txt; fail=1; }
+r=$(findSw "Radar modunu aç"); set -- $r; [ "$3" = false ] && echo "T3 goz acinca radar kapali: OK" >> smoke/summary.txt || { echo "T3 radar hala acik: HATA" >> smoke/summary.txt; fail=1; }
+adb shell input tap $1 $2; sleep 6   # radari ac -> radar ekrani acilir, goz kapanmali
+adb shell input keyevent BACK; sleep 3
+r=$(findSw "Göz modunu aç"); set -- $r; [ "$3" = false ] && echo "T3 radar acinca goz kapandi: OK" >> smoke/summary.txt || { echo "T3 goz hala acik: HATA" >> smoke/summary.txt; fail=1; }
+adb shell input tap $1 $2; sleep 2      # goz modunu tekrar ac
+r=$(findSw "Radar modunu aç"); set -- $r; [ "$3" = false ] && echo "T3 tekrar goz acinca radar kapandi: OK" >> smoke/summary.txt || { echo "T3 radar kapanmadi: HATA" >> smoke/summary.txt; fail=1; }
+adb shell am force-stop $P; sleep 1; adb shell am start -n $P/.MainActivity; sleep 4
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml smoke/ui3.xml >/dev/null 2>&1
+grep -q "Göz modunu başlat" smoke/ui3.xml && echo "T3 Baslat dugmesi goz modunu gosteriyor: OK" >> smoke/summary.txt || { echo "T3 Baslat dugmesi yanlis: HATA" >> smoke/summary.txt; fail=1; }
+adb logcat -c
+tapText "Göz modunu başlat"; sleep 15
+adb shell screencap -p /sdcard/c.png; adb pull /sdcard/c.png smoke/t3_eye.png
+adb shell dumpsys activity services $P | grep -q CameraService && echo "T3 goz modu servisi calisiyor: OK" >> smoke/summary.txt || { echo "T3 goz servisi yok: HATA" >> smoke/summary.txt; fail=1; }
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml smoke/ui4.xml >/dev/null 2>&1
+grep -q "Göz modu aktif\|Göz modunu durdur\|AirTouch'ı durdur" smoke/ui4.xml && echo "T3 ekranda goz modu aktif: OK" >> smoke/summary.txt || echo "T3 ekranda aktif yazisi gorulmedi (bilgi)" >> smoke/summary.txt
+grep -o 'text="Hata:[^"]*"' smoke/ui4.xml >> smoke/summary.txt && fail=1
+adb logcat -d > smoke/logcat_eye.txt
+grep -q "yuklenemedi\|FATAL" smoke/logcat_eye.txt && { echo "T3 goz modeli/cokme hatasi: HATA" >> smoke/summary.txt; fail=1; } || echo "T3 goz modeli yuklendi, cokme yok: OK" >> smoke/summary.txt
+alive && echo "T3 uygulama ayakta: OK" >> smoke/summary.txt || { echo "T3 uygulama kapandi: HATA" >> smoke/summary.txt; fail=1; }
 adb logcat -d > smoke/logcat.txt
 adb logcat -d -b crash > smoke/crash.txt
 [ -s smoke/crash.txt ] && { echo "COKME KAYDI VAR" >> smoke/summary.txt; fail=1; } || echo "Cokme kaydi yok: OK" >> smoke/summary.txt
