@@ -88,6 +88,7 @@ adb shell settings put secure enabled_accessibility_services $P/$P.GestureAccess
 adb shell settings put secure accessibility_enabled 1
 sleep 5
 adb shell dumpsys accessibility | grep -q "GestureAccessibilityService" && echo "T3 erisilebilirlik servisi bagli: OK" >> smoke/summary.txt || echo "T3 erisilebilirlik servisi bagli degil (bilgi)" >> smoke/summary.txt
+adb shell pm grant $P android.permission.CAMERA; adb shell pm grant $P android.permission.POST_NOTIFICATIONS 2>/dev/null
 adb logcat -c
 adb shell input tap $SB; sleep 15
 adb shell screencap -p /sdcard/c.png; adb pull /sdcard/c.png smoke/t3_eye.png
