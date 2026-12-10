@@ -58,7 +58,8 @@ for m in re.finditer(r'<node [^>]*>',s):
     b=re.search(r'bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n); c=re.search(r'checked=\"(\w+)',n)
     x1,y1,x2,y2=map(int,b.groups()); print((x1+x2)//2,(y1+y2)//2,c.group(1)); break")
     [ -n "$r" ] && { echo $r; return; }
-    adb shell input swipe 500 1500 500 700 300; sleep 1
+    WH=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); W=${WH%x*}; H=${WH#*x}
+    adb shell input swipe $((W/2)) $((H*3/4)) $((W/2)) $((H/4)) 400; sleep 1
   done
 }
 r=$(findSw "Göz modunu aç"); echo "goz anahtari: $r" >> smoke/summary.txt
