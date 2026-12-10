@@ -104,8 +104,9 @@ class RadarEngine(ctx: Context, precise: Boolean, useOnnx: Boolean = true) : Clo
         )
         ageNet = Interpreter(map(ctx, "age_model.tflite"), Interpreter.Options().setNumThreads(2))
         genNet = Interpreter(map(ctx, "gender_model.tflite"), Interpreter.Options().setNumThreads(2))
-        gaNet = if (!useOnnx) null else try {
-            ortEnv.createSession(
+        val env0 = ortEnv
+        gaNet = if (env0 == null) null else try {
+            env0.createSession(
                 ctx.assets.open("genderage.onnx").use { it.readBytes() },
                 OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }
             )

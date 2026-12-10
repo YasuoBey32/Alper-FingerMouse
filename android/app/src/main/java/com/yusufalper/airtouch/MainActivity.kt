@@ -99,7 +99,8 @@ class MainActivity : AppCompatActivity() {
             CameraService.stop(this)
             Toast.makeText(this, "Radar için AirTouch durduruldu", Toast.LENGTH_SHORT).show()
         }
-        startActivity(Intent(this, RadarActivity::class.java))
+        startActivity(Intent(this, RadarActivity::class.java)
+            .putExtra("selftest", intent?.getBooleanExtra("selftest", false) == true))
     }
 
     private fun openA11y() = startActivity(Intent(SysSettings.ACTION_ACCESSIBILITY_SETTINGS))

@@ -86,6 +86,7 @@ class RadarActivity : AppCompatActivity() {
                 }
             }
             guard.edit().putBoolean("initPending", false).commit()
+            if (intent.getBooleanExtra("selftest", false)) engine?.let { selfTest(it) }
             if (engine != null) runOnUiThread {
                 view.status = if (safe) "Güvenli mod (önceki açılış kapandı)" else null
                 if (safe) view.postDelayed({ view.status = null }, 3000)
@@ -249,6 +250,30 @@ class RadarActivity : AppCompatActivity() {
         } finally {
             img.close()
         }
+    }
+
+    /** Test: files/selftest/*.jpg uzerinde motoru calistirir, sonucu loga ve results.txt'ye yazar. */
+    private fun selfTest(eng: RadarEngine) {
+        val dir = getExternalFilesDir("selftest") ?: return
+        val out = StringBuilder()
+        var t = SystemClock.uptimeMillis() + 100_000L
+        for (f in dir.listFiles().orEmpty().filter { it.name.endsWith(".jpg") }.sortedBy { it.name }) {
+            val src = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: continue
+            val bmp = src.copy(Bitmap.Config.ARGB_8888, false)
+            eng.reset()
+            var res: List<RadarEngine.Seen> = emptyList()
+            val t0 = SystemClock.uptimeMillis()
+            repeat(8) { t += 300; res = eng.process(bmp, t) }
+            val ms = (SystemClock.uptimeMillis() - t0) / 8
+            val line = "${f.name} kisi=${res.size} ${ms}ms/kare " + res.joinToString(" | ") {
+                "#${it.id} yas=%.1f±%.1f erkek=%.2f ornek=${it.samples} yuz=${it.face != null} m=%.1f".format(it.age, it.ageSpread, it.male, it.dist)
+            }
+            android.util.Log.i("RADARTEST", line)
+            out.append(line).append('\n')
+        }
+        java.io.File(dir, "results.txt").writeText(out.toString())
+        android.util.Log.i("RADARTEST", "DONE")
+        eng.reset()
     }
 
     override fun onDestroy() {
