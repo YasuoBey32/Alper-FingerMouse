@@ -377,7 +377,10 @@ class CameraService : LifecycleService() {
         if (!zoom || !farOk || fs == null) {
             val full = f.full ?: upright(f.raw, f.rot)
             val fr = Frame(f.raw, f.rot, full, f.t0)
-            val hand = near?.detect(full, t)?.let { toHand(it, 0f, 0f, 1f, 1f) }
+            // Yakin el icin tam cozunurluk gereksiz (model zaten 224'e kucultur): yariya indirip ver,
+            // GPU'ya yukleme/donusum suresi ~4 kat azalir -> FPS dususleri azalir. Uzak kirpma yine tam kareden.
+            val nb = if (full.width > 560) Bitmap.createScaledBitmap(full, full.width / 2, full.height / 2, true) else full
+            val hand = near?.detect(nb, t)?.let { toHand(it, 0f, 0f, 1f, 1f) }
             if (hand != null) {
                 miss = 0
                 if (farOk && HandMath.palm(hand) < FAR_PALM) { zoom = true; zmiss = 0; zx = hand[Lm.MIDDLE_MCP][0]; zy = hand[Lm.MIDDLE_MCP][1] }

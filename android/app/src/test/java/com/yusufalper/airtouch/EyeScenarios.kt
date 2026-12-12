@@ -89,6 +89,25 @@ object EyeScenarios {
         val res = ArrayList<String>()
         fun check(name: String, ok: Boolean, r: Any) { res += (if (ok) "OK   " else "HATA ") + "$name: $r" }
         fun f2(v: Float) = "%.2f".format(v)
+        // Agir gurultu (gercek telefon kamerasi gibi): imlec durmadan oynamamali, bakisi yine takip etmeli
+        for (p in listOf("A", "B")) for (seed in 11..13) {
+            val tag = "agir gurultu $p/$seed"
+            val set = FakeEyeSettings(eyeCursor = "gaze")
+            val d = Driver(EyeEngine(set), seed, 3.5f)
+            d.go(frames, calibSeq(p))
+            check("$tag kalibrasyon kaydedildi", set.eyeCal.isNotEmpty(), "")
+            val c = d.go(frames, listOf("${p}_open_m" to 3000))
+            val cx = c.xs.takeLast(60); val cy = c.ys.takeLast(60)
+            val jit = maxOf(cx.max() - cx.min(), cy.max() - cy.min())
+            check("$tag sabit bakista imlec 2 sn duruyor (oynama < %4)", jit < 0.04f, "oynama %${(jit * 1000).toInt() / 10f}")
+            var moves = 0; for (i in 1 until cx.size) if (abs(cx[i] - cx[i - 1]) + abs(cy[i] - cy[i - 1]) > 0.001f) moves++
+            check("$tag imlec surekli kipirdamiyor (2 sn'de < 6 hareket)", moves < 6, "$moves hareket")
+            val r = d.go(frames, listOf("${p}_gazeR" to 1500)).last
+            check("$tag saga bakis yine calisiyor", r.x > 0.8f, "x=${f2(r.x)}")
+            val dnr = d.go(frames, listOf("${p}_gazeD_m" to 1500)); val dn = dnr.last
+            check("$tag asagi bakarken yanlis tik/geri yok", dnr.taps == 0 && dnr.backs == 0 && c.taps == 0, "tik ${dnr.taps + c.taps}, geri ${dnr.backs}")
+            check("$tag asagi bakis yine calisiyor", dn.y > 0.7f, "y=${f2(dn.y)}")
+        }
         for (p in listOf("A", "B")) for (seed in 1..4) {
             val noise = if (seed > 2) 1.6f else 1f
             val tag = "bakis $p/$seed" + if (noise > 1f) "(gurultulu)" else ""

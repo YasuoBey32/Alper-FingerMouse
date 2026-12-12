@@ -82,7 +82,7 @@ class EyeEngine(private val settings: EyeSettings) {
         const val SWEEP = 6; const val SWEEP_MS = 3500L
         // Sabitleme: bakis bir noktada dururken imlec titremez (son ~0.45 sn ortalamasi);
         // SACCADE'den uzaga 2 kare ust uste bakilirsa imlec aninda oraya atlar
-        const val FIX_N = 60; const val FIX_MS = 600L; const val SACCADE = 0.11f  // sabitleme penceresi zamana bagli: FPS artinca titreme artmasin
+        const val FIX_MS = 600L; const val SACCADE = 0.11f  // sabitleme penceresi zamana bagli: FPS artinca titreme artmasin
         const val NRAW = 12
         fun tgt(pt: Int): FloatArray = if (pt >= SWEEP) PTS[0] else PTS[pt]
         const val RECENTER_HOLD = 2000L
@@ -226,7 +226,6 @@ class EyeEngine(private val settings: EyeSettings) {
     var lastCalErr = 9f; private set
     var lastCalSkip = 0; private set
     // Sabitleme (fiksasyon) filtresi
-    private val fixBuf = ArrayDeque<FloatArray>(); private val fixT = ArrayDeque<Long>()
     private val fx = OneEuro(0.35f, 3f); private val fy = OneEuro(0.35f, 3f)
     private var paused = false
     private var cx = 0.5f; private var cy = 0.5f
@@ -292,7 +291,7 @@ class EyeEngine(private val settings: EyeSettings) {
     private fun resetEyes(out: MutableList<Act>) {
         if (dragging) out += Act.DragEnd(cx, cy)
         dragging = false; eyeState = "open"; fired = false; edgeSince = -1L; closedSince = -1L
-        fixBuf.clear(); fixT.clear(); pendBuf.clear()
+        resetFix()
         histA.clear(); histB.clear()
     }
 
@@ -324,49 +323,62 @@ class EyeEngine(private val settings: EyeSettings) {
     }
 
     /**
-     * Fiksasyon filtresi: goz bir yere bakarken mikro titreme ve olcum gurultusu ortalamayla yok edilir
-     * (imlec sabit durur); bakis uzaga sicrayinca (sakkad) 2 karede yeni noktaya gecer (gecikme yok).
+     * Fiksasyon kilidi: imlec bakilan yere kilitlenir ve orada DURUR (gercek kamerada tahmin yavasca dalgalanir,
+     * ortalamayi takip etmek imleci surekli oynatir). Son 250 ms'nin medyani kilitten esik kadar uzaklasip
+     * orada kalirsa (sakkad) kilit yeni noktaya atlar. Esik ve bekleme suresi olculen gurultuyle buyur.
      */
-    private fun fixAdd(p: FloatArray, t: Long) {
-        fixBuf.addLast(p); fixT.addLast(t)
-        while (fixBuf.size > FIX_N || (fixBuf.size > 6 && t - fixT.first() > FIX_MS)) { fixBuf.removeFirst(); fixT.removeFirst() }
+    private val recent = ArrayDeque<FloatArray>(); private val recentT = ArrayDeque<Long>()
+    private var lockX = -1f; private var lockY = -1f; private var lockT0 = 0L; private var lockN = 0
+    private var pendT0 = 0L; private var lastFixT = 0L
+    /** Ortalama ornek sapmasi (ogrenilen gurultu). */
+    private var noise = 0.03f
+    private fun sacThr() = (noise * 3f).coerceIn(SACCADE, 0.3f)
+    /** Gurultu artinca sicramayi onaylamak icin daha uzun bekle (temiz goruntude 30 ms, cok gurultulude 200 ms). */
+    private fun sacMs() = (SAC_MS + ((noise - 0.02f) * 4000f).toLong()).coerceIn(SAC_MS, 200L)
+
+    private fun resetFix() { recent.clear(); recentT.clear(); lockX = -1f; pendT0 = 0L; noise = 0.03f }
+
+    private fun medOf(fromT: Long): FloatArray {
+        val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
+        for (i in recent.indices) if (recentT[i] >= fromT) { xs += recent[i][0]; ys += recent[i][1] }
+        xs.sort(); ys.sort()
+        return floatArrayOf(xs[xs.size / 2], ys[ys.size / 2])
     }
 
-    private val pendBuf = ArrayList<FloatArray>(); private var pendT0 = 0L; private var pendGap = 0
+    private fun relock(x: Float, y: Float, t: Long) { lockX = x; lockY = y; lockT0 = t; lockN = 1; pendT0 = 0L }
+
     private fun fixation(p: FloatArray, t: Long): FloatArray {
-        if (fixBuf.isEmpty()) { fixAdd(p, t); return p }
-        val m = fixMean()
-        if (hypot(p[0] - m[0], p[1] - m[1]) > SACCADE) {
-            // Pencere disi: SAC_MS boyunca hep disarida kalirsa gercek bakis degisimi (arada iceri donerse sifirlanir)
-            if (pendBuf.isEmpty()) pendT0 = t
-            pendBuf += p; pendGap = 0
-            if (pendBuf.size >= 2 && t - pendT0 >= SAC_MS) {
-                // Yeni fiksasyon: bekleyen tutarli orneklerden basla (gecikme ~30 ms; kare sayisi degil sure)
-                fixBuf.clear(); fixT.clear()
-                // hareket hala suruyorsa sadece son nokta, durduysa son iki nokta (eski rampa ornekleri gecikme yapar)
-                val prev = pendBuf[pendBuf.size - 2]
-                if (hypot(p[0] - prev[0], p[1] - prev[1]) < SACCADE) fixAdd(prev, t - 1)
-                fixAdd(p, t)
-                pendBuf.clear()
-                return fixMean()
-            }
-            return m
+        val gap = t - lastFixT > 150; lastFixT = t
+        recent.addLast(p); recentT.addLast(t)
+        while (recent.size > 2 && t - recentT.first() > 250) { recent.removeFirst(); recentT.removeFirst() }
+        if (lockX < 0f) { relock(p[0], p[1], t); return floatArrayOf(lockX, lockY) }
+        val dRaw = hypot(p[0] - lockX, p[1] - lockY)
+        if (pendT0 == 0L) noise += (min(dRaw, 0.3f) - noise) * 0.03f
+        val thr = sacThr()
+        // Cok buyuk sicrama ya da kare boslugu sonrasi uzak bakis: hemen gec (gurultu bu kadar sicramaz)
+        if (dRaw > max(0.25f, thr * 2.5f) || (gap && dRaw > thr)) {
+            recent.clear(); recentT.clear(); recent.addLast(p); recentT.addLast(t)
+            relock(p[0], p[1], t); return floatArrayOf(lockX, lockY)
         }
-        // Tek bir iceri dusen ornek (gurultu) bekleyen sicramayi iptal etmesin; 2 ust uste iceride ise iptal
-        if (pendBuf.isNotEmpty() && ++pendGap >= 2) { pendBuf.clear(); pendGap = 0 }
-        fixAdd(p, t)
-        return fixMean()
-    }
-
-    /** Ortalamanin en uzak %20'sini atarak ortalama (tek kare sapmalara dayanikli). */
-    private fun fixMean(): FloatArray {
-        val n = fixBuf.size
-        var mx = 0f; var my = 0f
-        for (q in fixBuf) { mx += q[0]; my += q[1] }
-        mx /= n; my /= n
-        if (n < 5) return floatArrayOf(mx, my)
-        val keep = fixBuf.sortedBy { hypot(it[0] - mx, it[1] - my) }.take(n - n / 5)
-        return floatArrayOf(keep.map { it[0] }.average().toFloat(), keep.map { it[1] }.average().toFloat())
+        val c = medOf(0L)
+        if (hypot(c[0] - lockX, c[1] - lockY) > thr) {
+            if (pendT0 == 0L) pendT0 = t
+            if (t - pendT0 >= sacMs()) {
+                val q = medOf(pendT0)
+                while (recentT.isNotEmpty() && recentT.first() < pendT0) { recent.removeFirst(); recentT.removeFirst() }
+                relock(q[0], q[1], t)
+            }
+            return floatArrayOf(lockX, lockY)
+        }
+        pendT0 = 0L
+        // Yeni kilidin ilk FIX_MS'i: goz yerine oturuyor, kilit orneklerin ortalamasina iner; sonra cok yavas duzeltme
+        if (t - lockT0 < FIX_MS) {
+            lockN++; val a = max(1f / lockN, 0.12f)  // rampa (goz yerine otururken) takip edilsin
+            lockX += (p[0] - lockX) * a; lockY += (p[1] - lockY) * a
+        } else {
+            lockX += (c[0] - lockX) * 0.02f; lockY += (c[1] - lockY) * 0.02f
+        }
+        return floatArrayOf(lockX, lockY)
     }
 
     /** Nokta tahminlerini hedeflere oturt: hedef = a + b * tahmin (her eksen), b 1..2.5 (ridge ortaya ceker) */
@@ -552,11 +564,15 @@ class EyeEngine(private val settings: EyeSettings) {
         }
 
         // ---- Goz durumu ----
+        // Asagi bakarken kapaklar iner ve gozler asimetrik kisilir: yanlis kirpma (tik/imlec geri ziplamasi) olmasin diye
+        // ekranin alt kisminda kirpma icin daha belirgin fark iste
+        val low = cy > 0.65f
+        val wRel = if (low) 0.6f else R_REL; val wDiff = if (low) R_DIFF + 0.1f else R_DIFF
         val st = when {
             closedNow -> "both"
             // Tek goz kirparken diger goz de biraz kisilir: mutlak degil oran onemli
-            rR < R_WINK && rL > R_OTHER && rR < R_REL * rL && rL - rR > R_DIFF -> "winkR"
-            rL < R_WINK && rR > R_OTHER && rL < R_REL * rR && rR - rL > R_DIFF -> "winkL"
+            rR < R_WINK && rL > R_OTHER && rR < wRel * rL && rL - rR > wDiff -> "winkR"
+            rL < R_WINK && rR > R_OTHER && rL < wRel * rR && rR - rL > wDiff -> "winkL"
             // Kirpma surerken kapali goz biraz aralansa da durumu koru (histerezis)
             eyeState == "winkR" && rR < 0.8f && rR < 0.85f * rL && rL > R_OTHER -> "winkR"
             eyeState == "winkL" && rL < 0.8f && rL < 0.85f * rR && rR > R_OTHER -> "winkL"
@@ -581,7 +597,9 @@ class EyeEngine(private val settings: EyeSettings) {
             val hm = headMode()
             val q = if (hm) floatArrayOf(hfx.filter(p[0], t), hfy.filter(p[1], t)) else fixation(p, t)
             val nx = q[0]; val ny = q[1]
-            if (hypot(nx - cx, ny - cy) > (if (hm) 0.003f else settings.eyeDeadzone)) { cx = nx; cy = ny }
+            // Olu bolge gurultuyle buyur: imlec bakilan yerde durur, sadece gercek kayma ile hareket eder
+            val dz = if (hm) 0.003f else settings.eyeDeadzone  // kilit zaten sabit tutuyor
+            if (hypot(nx - cx, ny - cy) > dz) { cx = nx; cy = ny }
             if (bothOpen) { hist.addLast(TPoint(cx, cy, t)); while (hist.size > 20) hist.removeFirst() }
         }
         // Tik/surukle noktasi: gozler son kez rahat acikken bakilan yer (kapanma basladiktan sonraki kayma sayilmaz)
@@ -636,6 +654,8 @@ class EyeEngine(private val settings: EyeSettings) {
         }
         edgeSince = -1L
 
+        // Kirpma en az 100 ms surmeden imleci tik noktasina cekme (tek kare yanlis kirpma imleci ziplatmasin)
+        if ((eyeState == "winkR" || eyeState == "winkL") && held < 100 && !dragging) return EngineState(true, cx, cy, mode = "move")
         return when (eyeState) {
             "winkR" -> EngineState(true, stable.x, stable.y, mode = "pinch", progress = min(1f, held.toFloat() / TAP_MAX),
                 text = if (fired) "" else "Tikla / tut: surukle")
