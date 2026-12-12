@@ -111,6 +111,11 @@ object EyeScenarios {
             check("$tag saga bakis = imlec sagda", r.last.x > 0.75f, "x=${f2(r.last.x)}")
             val l = d.go(frames, listOf("${p}_gazeR_m" to 1500))
             check("$tag sola bakis = imlec solda", l.last.x < 0.25f, "x=${f2(l.last.x)}")
+            // Kenar bolgesi: tam saga/sola/yukari bakista imlec kenara degiyor (koseye ulasmak icin)
+            val er = d.go(frames, listOf("${p}_gazeR" to 1500)).last
+            check("$tag saga tam bakis = imlec sag kenarda", er.x > 0.93f, "x=${f2(er.x)}")
+            val eu = d.go(frames, listOf("${p}_gazeU_m" to 1500)).last
+            check("$tag yukari tam bakis = imlec ust kenarda", eu.y < 0.07f, "y=${f2(eu.y)}")
             val b0 = d.go(frames, listOf("${p}_open_m" to 1500))
             val bl = d.go(frames, listOf("${p}_both_m" to 170, "${p}_open_m" to 600))
             check("$tag dogal kirpma imleci kacirmiyor", hypot2(bl.last.x - b0.last.x, bl.last.y - b0.last.y) < 0.06f && bl.taps + bl.backs == 0, "kayma ${f2(hypot2(bl.last.x - b0.last.x, bl.last.y - b0.last.y))}")

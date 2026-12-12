@@ -60,11 +60,19 @@ class EyeEngine(private val settings: EyeSettings) {
 
         const val INTRO_MS = 3000L; const val PT_MS = 1700L; const val PT_SKIP = 650L
         const val RESULT_MS = 2200L; const val CENTER_MS = 1600L; const val CENTER_SKIP = 600L
-        // Eksen basina ayri model oldugu icin kose gerekmez: merkez + 4 kenar ortasi + tekrar merkez (kisa ve saglam)
+        // Merkez + 4 kenar ortasi + tekrar merkez. (Kose noktalari denendi: kose bakisinda ozellikler zayif/tutarsiz,
+        // y eksenini bozuyordu. Koselere kenar bolgesi + esneme ile ulasiliyor.)
         val PTS = arrayOf(
             floatArrayOf(0.5f, 0.5f), floatArrayOf(0.5f, 0.05f), floatArrayOf(0.95f, 0.5f),
             floatArrayOf(0.5f, 0.95f), floatArrayOf(0.05f, 0.5f), floatArrayOf(0.5f, 0.5f),
         )
+        // Kenar bolgesi: tahmin 0.04'ten kucuk / 0.96'dan buyukse tam kenar (koseye ulasmak kolay olsun)
+        const val EDGE_IN = 0.04f
+        // Sakkad (bakis sicramasi): pencere disina tutarli olarak en az bu kadar sure bakilirsa yeni noktaya atla.
+        // Kare sayisi degil sure: FPS artinca tek-iki karelik gurultu sicramasi imleci kacirmasin.
+        const val SAC_MS = 30L
+        const val CORNER_W = 0.5
+        fun isCorner(pt: Int) = false
         // Bakis ozellikleri (eksen basina ayri model):
         //  X: iris x (goz koselerine gore), MediaPipe bakis x (eyeLookIn/Out), bas x
         //  Y: iris y, MediaPipe bakis y (eyeLookUp/Down), goz kapagi acikligi (asagi bakinca iner), bas y
@@ -159,7 +167,7 @@ class EyeEngine(private val settings: EyeSettings) {
             if (pt in skip) continue
             val s = samples.filter { it[0].toInt() == pt }
             if (s.size < 4) continue
-            rows += CalRow(median(s), PTS[pt][0], PTS[pt][1], 1.0, pt)
+            rows += CalRow(median(s), PTS[pt][0], PTS[pt][1], if (isCorner(pt)) CORNER_W else 1.0, pt)
         }
         val sw = samples.filter { it[0].toInt() == SWEEP }
         if (sw.size >= 6) {
@@ -199,11 +207,12 @@ class EyeEngine(private val settings: EyeSettings) {
      * (Az nokta oldugu icin nokta-disarida-birak anlamsiz: kenar noktasi atilinca eksen tasinamaz.)
      */
     private fun calError(m: Model, rows: List<CalRow>): Float {
-        val pr = rows.filter { it.pt != SWEEP }
+        val pr = rows.filter { it.pt != SWEEP && !isCorner(it.pt) }
         if (pr.size < 4) return 9f
         var fitErr = 0f; for (r in pr) fitErr += ptErr(m, r, SEL_BOTH); fitErr /= pr.size
         var spread = 0f; var n = 0
         for (pt in PTS.indices) {
+            if (isCorner(pt)) continue
             val s = samples.filter { it[0].toInt() == pt }; if (s.size < 4) continue
             val p = s.map { m.predict(fX(it, SEL_BOTH), fY(it, SEL_BOTH)) }
             val mx = p.map { it[0] }.sorted()[p.size / 2]; val my = p.map { it[1] }.sorted()[p.size / 2]
@@ -217,7 +226,7 @@ class EyeEngine(private val settings: EyeSettings) {
     var lastCalErr = 9f; private set
     var lastCalSkip = 0; private set
     // Sabitleme (fiksasyon) filtresi
-    private val fixBuf = ArrayDeque<FloatArray>(); private val fixT = ArrayDeque<Long>(); private var fixOut = 0; private var fixPend: FloatArray? = null
+    private val fixBuf = ArrayDeque<FloatArray>(); private val fixT = ArrayDeque<Long>()
     private val fx = OneEuro(0.35f, 3f); private val fy = OneEuro(0.35f, 3f)
     private var paused = false
     private var cx = 0.5f; private var cy = 0.5f
@@ -283,7 +292,7 @@ class EyeEngine(private val settings: EyeSettings) {
     private fun resetEyes(out: MutableList<Act>) {
         if (dragging) out += Act.DragEnd(cx, cy)
         dragging = false; eyeState = "open"; fired = false; edgeSince = -1L; closedSince = -1L
-        fixBuf.clear(); fixT.clear(); fixOut = 0; fixPend = null
+        fixBuf.clear(); fixT.clear(); pendBuf.clear()
         histA.clear(); histB.clear()
     }
 
@@ -291,6 +300,13 @@ class EyeEngine(private val settings: EyeSettings) {
     private fun headMode() = settings.eyeCursor != "gaze"
     private var n0x = 0f; private var n0y = 0f
     private val hfx = OneEuro(1.0f, 6f); private val hfy = OneEuro(1.0f, 6f)
+
+    // Sadece dis bantta esnet (orta bolge aynen kalir, titreme artmaz): [EDGE_IN, 0.12] -> [0, 0.12]
+    private fun edge(v: Float): Float = when {
+        v < 0.12f -> ((v - EDGE_IN) / (0.12f - EDGE_IN) * 0.12f).coerceAtLeast(0f)
+        v > 0.88f -> (1f - (1f - v - EDGE_IN) / (0.12f - EDGE_IN) * 0.12f).coerceAtMost(1f)
+        else -> v
+    }
 
     private fun predict(feat: FloatArray, sel: Int): FloatArray? {
         if (headMode()) {
@@ -304,7 +320,7 @@ class EyeEngine(private val settings: EyeSettings) {
         val p0 = m.predict(fX(feat, sel), fY(feat, sel))
         val p = floatArrayOf(0.5f + (p0[0] - 0.5f) * settings.eyeHGain, 0.5f + (p0[1] - 0.5f) * settings.eyeVGain)
         rawY = p[1] + biasY
-        return floatArrayOf((p[0] + biasX).coerceIn(0f, 1f), (p[1] + biasY).coerceIn(0f, 1f))
+        return floatArrayOf(edge(p[0] + biasX), edge(p[1] + biasY))
     }
 
     /**
@@ -316,23 +332,28 @@ class EyeEngine(private val settings: EyeSettings) {
         while (fixBuf.size > FIX_N || (fixBuf.size > 6 && t - fixT.first() > FIX_MS)) { fixBuf.removeFirst(); fixT.removeFirst() }
     }
 
+    private val pendBuf = ArrayList<FloatArray>(); private var pendT0 = 0L; private var pendGap = 0
     private fun fixation(p: FloatArray, t: Long): FloatArray {
         if (fixBuf.isEmpty()) { fixAdd(p, t); return p }
         val m = fixMean()
         if (hypot(p[0] - m[0], p[1] - m[1]) > SACCADE) {
-            val pend = fixPend
-            fixOut++
-            if (fixOut >= 2 && pend != null) {
-                // Yeni fiksasyon: hareket hala suruyorsa sadece son nokta, durduysa son iki nokta
+            // Pencere disi: SAC_MS boyunca hep disarida kalirsa gercek bakis degisimi (arada iceri donerse sifirlanir)
+            if (pendBuf.isEmpty()) pendT0 = t
+            pendBuf += p; pendGap = 0
+            if (pendBuf.size >= 2 && t - pendT0 >= SAC_MS) {
+                // Yeni fiksasyon: bekleyen tutarli orneklerden basla (gecikme ~30 ms; kare sayisi degil sure)
                 fixBuf.clear(); fixT.clear()
-                if (hypot(p[0] - pend[0], p[1] - pend[1]) < SACCADE) fixAdd(pend, t - 1)
-                fixAdd(p, t); fixOut = 0; fixPend = null
+                // hareket hala suruyorsa sadece son nokta, durduysa son iki nokta (eski rampa ornekleri gecikme yapar)
+                val prev = pendBuf[pendBuf.size - 2]
+                if (hypot(p[0] - prev[0], p[1] - prev[1]) < SACCADE) fixAdd(prev, t - 1)
+                fixAdd(p, t)
+                pendBuf.clear()
                 return fixMean()
             }
-            fixPend = p
             return m
         }
-        fixOut = 0; fixPend = null
+        // Tek bir iceri dusen ornek (gurultu) bekleyen sicramayi iptal etmesin; 2 ust uste iceride ise iptal
+        if (pendBuf.isNotEmpty() && ++pendGap >= 2) { pendBuf.clear(); pendGap = 0 }
         fixAdd(p, t)
         return fixMean()
     }
