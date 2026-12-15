@@ -92,6 +92,24 @@ sealed class Act {
     object PauseToggled : Act()
     data class Haptic(val ms: Long) : Act()
     object StopApp : Act()
+    /** Kullanicinin hareketlere atayabildigi ek eylemler (ses, medya, kilit, hizli ayarlar). */
+    data class Command(val name: String) : Act()
+}
+
+/** Hareketlere atanabilen eylemler: anahtar -> ekranda gorunen ad. */
+object PoseActions {
+    val all = linkedMapOf(
+        "back" to "Geri", "home" to "Ana ekran", "recents" to "Son uygulamalar",
+        "notifications" to "Bildirim paneli", "quick" to "Hızlı ayarlar", "screenshot" to "Ekran görüntüsü",
+        "lock" to "Ekranı kilitle", "volup" to "Sesi aç", "voldown" to "Sesi kıs", "media" to "Müzik oynat / durdur",
+        "next" to "Sonraki şarkı", "stop" to "AirTouch'ı kapat", "off" to "Hiçbir şey yapma",
+    )
+    /** Atanabilen pozlar ve varsayilan eylemleri (basparmak yukari = duraklat, sabit). */
+    val defaults = linkedMapOf(
+        Pose.PEACE to "back", Pose.THREE to "home", Pose.PINKY to "recents",
+        Pose.ROCK to "notifications", Pose.THUMB_SIDE to "screenshot", Pose.MIDDLE to "stop",
+    )
+    fun label(key: String) = all[key] ?: all.getValue("off")
 }
 
 data class EngineState(
@@ -125,6 +143,8 @@ interface HandSettings {
     val scrollSpeed: Float
     val flickSens: Float
     val flickInvert: Boolean
+    /** Pozun eylemi (PoseActions anahtari); varsayilan atama. */
+    fun poseAction(p: Pose): String = PoseActions.defaults[p] ?: "off"
 }
 
 /** Kaynaktan bagimsiz hareket makinesi. Koordinatlar ekranin 0..1 araligi. */
@@ -141,6 +161,18 @@ class GestureEngine(private val settings: HandSettings) {
         const val MIN_HAND = 0.022f  // bundan kucuk el (cok uzak) yok sayilir
         // AccessibilityService.GLOBAL_ACTION_* degerleri
         const val BACK = 1; const val HOME = 2; const val RECENTS = 3; const val NOTIFICATIONS = 4
+        /** Atanan eylem anahtari -> Act (bos = hicbir sey). */
+        fun poseAct(a: String): Act? = when (a) {
+            "back" -> Act.Global(BACK)
+            "home" -> Act.Global(HOME)
+            "recents" -> Act.Global(RECENTS)
+            "notifications" -> Act.Global(NOTIFICATIONS)
+            "screenshot" -> Act.Screenshot
+            "stop" -> Act.StopApp
+            "off" -> null
+            in PoseActions.all -> Act.Command(a)
+            else -> null
+        }
     }
 
     private val fx = OneEuro(0.7f, 5f)
@@ -265,13 +297,7 @@ class GestureEngine(private val settings: HandSettings) {
                 lastGlobal = t; holdStart = t + 100_000 // bir kez tetikle
                 when (pose) {
                     Pose.THUMBS_UP -> { paused = !paused; out += Act.PauseToggled; resetHand() }
-                    Pose.PEACE -> out += Act.Global(BACK)
-                    Pose.THREE -> out += Act.Global(HOME)
-                    Pose.PINKY -> out += Act.Global(RECENTS)
-                    Pose.ROCK -> out += Act.Global(NOTIFICATIONS)
-                    Pose.THUMB_SIDE -> out += Act.Screenshot
-                    Pose.MIDDLE -> out += Act.StopApp
-                    else -> {}
+                    else -> poseAct(settings.poseAction(pose))?.let { out += it }
                 }
                 progress = 0f
             }

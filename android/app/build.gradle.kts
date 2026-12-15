@@ -11,8 +11,8 @@ android {
         applicationId = "com.yusufalper.airtouch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.14.2"
+        versionCode = 24
+        versionName = "1.15.0"
         // Sadece ARM telefonlar: APK kuculur (emulator icin x86_64 gerekirse ekle)
         ndk { abiFilters += (System.getenv("AIRTOUCH_ABIS") ?: "arm64-v8a,armeabi-v7a").split(",") }
     }

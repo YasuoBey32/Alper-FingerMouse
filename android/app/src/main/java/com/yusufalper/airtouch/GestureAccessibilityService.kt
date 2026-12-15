@@ -142,6 +142,7 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
                 buzz(40)
             }
             is Act.Haptic -> buzz(act.ms)
+            is Act.Command -> { command(act.name); buzz(25) }
             is Act.StopApp -> { buzz(60); CameraService.stop(this) }
             is Act.PauseToggled -> {
                 buzz(60)
@@ -247,6 +248,23 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
         val (x0, y0) = px(s.x - s.dx / 2, s.y - s.dy / 2)
         val (x1, y1) = px(s.x + s.dx / 2, s.y + s.dy / 2)
         dispatch(Path().apply { moveTo(x0, y0); lineTo(x1, y1) }, s.ms)
+    }
+
+    /** Hareketlere atanan ek eylemler. */
+    private fun command(name: String) {
+        val am = getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        fun key(code: Int) {
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+        }
+        when (name) {
+            "quick" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            "lock" -> if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            "volup" -> am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+            "voldown" -> am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+            "media" -> key(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            "next" -> key(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+        }
     }
 
     private fun buzz(ms: Long) {

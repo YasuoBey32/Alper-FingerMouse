@@ -28,6 +28,9 @@ class Settings(ctx: Context) : EyeSettings, HandSettings {
         set(v) = p.edit().putFloat("flick", v).apply()
 
     /** Varsayilan: el saga -> sayfa saga kayar (ekrani elle itmek gibi). Ters: el saga -> sonraki sayfa. */
+    override fun poseAction(p: Pose): String = this.p.getString("pose_" + p.name, null) ?: (PoseActions.defaults[p] ?: "off")
+    fun setPoseAction(p: Pose, a: String) = this.p.edit().putString("pose_" + p.name, a).apply()
+
     override var flickInvert: Boolean
         get() = p.getBoolean("flickInv", false)
         set(v) = p.edit().putBoolean("flickInv", v).apply()

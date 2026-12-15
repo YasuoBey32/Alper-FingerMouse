@@ -147,18 +147,34 @@ class MainActivity : AppCompatActivity() {
             "☝️  İşaret parmağı" to "İmleci oynat (eli kaydır)",
             "🤏  Baş + işaret kısa birleştir" to "Dokun (iki kez = çift dokun)",
             "🤏  Birleştir, tut ve hareket et" to "Canlı sürükle / uzun bas",
-            "✌️  V işareti sabit ~1 sn" to "Geri",
             "✌️  V yap, eli aşağı/yukarı indir-kaldır" to "Kaydır (tutunca devam eder)",
             "👋  Açık avucu sağa / sola savur" to "Sayfa değiştir (o yöne)",
-            "🤟  Üç parmak 0.9 sn" to "Ana ekran",
-            "🤙  Sadece serçe parmak 0.9 sn" to "Son uygulamalar",
-            "🤘  İşaret + serçe 0.9 sn" to "Bildirim paneli",
-            "👈  Yumruk + başparmak yana 0.9 sn" to "Ekran görüntüsü",
             "👍  Başparmak yukarı 1 sn" to "Duraklat / devam",
-            "🖕  Sadece orta parmak 0.9 sn" to "AirTouch'ı kapat",
             "✊  Yumruk" to "Bekle (hiçbir şey yapma)",
         )
         for ((g, a) in guide) root.addView(row(g, a))
+        root.addView(header("Hareket kısayolları (dokun, değiştir)"))
+        val poseNames = linkedMapOf(
+            Pose.PEACE to "✌️  V işareti sabit ~1 sn", Pose.THREE to "🤟  Üç parmak 0.9 sn",
+            Pose.PINKY to "🤙  Sadece serçe parmak 0.9 sn", Pose.ROCK to "🤘  İşaret + serçe 0.9 sn",
+            Pose.THUMB_SIDE to "👈  Yumruk + başparmak yana 0.9 sn", Pose.MIDDLE to "🖕  Sadece orta parmak 0.9 sn",
+        )
+        for ((pose, g) in poseNames) {
+            val r = row(g, PoseActions.label(settings.poseAction(pose)))
+            val lbl = r.getChildAt(1) as TextView
+            r.setOnClickListener {
+                val keys = PoseActions.all.keys.toList()
+                android.app.AlertDialog.Builder(this).setTitle(g.trim())
+                    .setSingleChoiceItems(keys.map { PoseActions.label(it) }.toTypedArray(), keys.indexOf(settings.poseAction(pose))) { d, i ->
+                        settings.setPoseAction(pose, keys[i]); lbl.text = PoseActions.label(keys[i]); d.dismiss()
+                    }.setNegativeButton("Vazgeç", null).show()
+            }
+            root.addView(r)
+        }
+        root.addView(button("↺  Kısayolları varsayılana döndür") {
+            for (pose in poseNames.keys) settings.setPoseAction(pose, PoseActions.defaults.getValue(pose))
+            recreate()
+        })
 
         root.addView(header("📡  Radar modu (insan algılama)"))
         radarSw = switch("Radar modunu aç (el kontrolü yerine)", settings.radarMode) {

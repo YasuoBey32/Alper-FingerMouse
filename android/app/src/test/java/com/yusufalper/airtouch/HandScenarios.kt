@@ -47,6 +47,15 @@ object HandScenarios {
         val res = ArrayList<String>()
         fun check(name: String, ok: Boolean, r: Any) { res += (if (ok) "OK   " else "HATA ") + "$name: $r" }
         fun f2(v: Float) = "%.2f".format(v)
+        // Hareket kisayollari: varsayilanlar eski davranisla ayni, yeni eylemler komut olarak gider
+        val fs = FakeHandSettings()
+        check("kisayol varsayilan: V = geri", GestureEngine.poseAct(fs.poseAction(Pose.PEACE)) == Act.Global(GestureEngine.BACK), fs.poseAction(Pose.PEACE))
+        check("kisayol varsayilan: uc parmak = ana ekran", GestureEngine.poseAct(fs.poseAction(Pose.THREE)) == Act.Global(GestureEngine.HOME), fs.poseAction(Pose.THREE))
+        check("kisayol varsayilan: orta parmak = kapat", GestureEngine.poseAct(fs.poseAction(Pose.MIDDLE)) == Act.StopApp, fs.poseAction(Pose.MIDDLE))
+        check("kisayol: ses ac komutu", GestureEngine.poseAct("volup") == Act.Command("volup"), "")
+        check("kisayol: kapali = eylem yok", GestureEngine.poseAct("off") == null, "")
+        check("kisayol: tum eylemlerin adi var", PoseActions.all.keys.all { PoseActions.label(it).isNotBlank() } && PoseActions.defaults.size == 6, PoseActions.all.size)
+        check("kisayol: bilinmeyen anahtar guvenli", GestureEngine.poseAct("xyz") == null, "")
         val pt = fr["H_point"]!!; val pn = fr["H_pinch"]!!
         for ((dist, sc) in listOf("yakin" to NEAR, "uzak" to FAR)) for (seed in 1..2) {
             val tag = "el $dist/$seed"
