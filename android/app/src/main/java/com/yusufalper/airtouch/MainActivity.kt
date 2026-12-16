@@ -218,8 +218,10 @@ class MainActivity : AppCompatActivity() {
         })
         val eyeGuide = listOf(
             "🎯  İlk açılışta 6 noktaya sadece gözünle bak" to "Kalibrasyon (~15 sn, kaydedilir; sonra her açılışta 1.5 sn merkez)",
-            "👀  Kafanı oynatma, sadece gözünle bak" to "İmleç oraya gider; bakışın durunca imleç sabitlenir",
-            "🧲  Yeşil çerçeve" to "Tıklama o simgeye yapışır",
+            "👀  Kafanı oynatma, sadece gözünle bak" to "Baktığın yere en yakın düğme yeşil çerçeveyle seçilir",
+            "🧲  Yeşil çerçeve" to "Sağ gözü kırpınca o düğmeye tıklanır (istersen bakıp beklemek de tıklar)",
+            "🔲  Yakında düğme yoksa 4'lü ızgara" to "Bakışla bir parça seç, kırp: o parça yeniden 4'e bölünür (3 kez), sonra ortasına dokunur",
+            "↩️  Izgarada hızlı iki kırpma ya da başka yere bakma" to "Izgara başa döner",
             "😉  Sağ gözü kısa kırp" to "Tıkla / aç",
             "😉  Sağ gözü uzun kapalı tut (0.7 sn)" to "Sürükle: sol gözle taşı, sağ gözü açınca bırak",
             "😜  Sol gözü kırp" to "Geri",
@@ -242,7 +244,13 @@ class MainActivity : AppCompatActivity() {
             settings.eyeHeadGain = 0.5f + it / 100f * 1.5f
         })
         root.addView(switch("Sağ / sol gözü ters çevir", settings.eyeSwap) { settings.eyeSwap = it })
-        root.addView(switch("Mıknatıs: tıklamayı en yakın simgeye yapıştır", settings.eyeSnap) { settings.eyeSnap = it })
+        root.addView(switch("Göz: düğmeye yapış (kapalı = serbest imleç)", settings.eyeSnapTarget) { settings.eyeSnapTarget = it })
+        root.addView(switch("Bakarak tıkla (düğmede bekleyince)", settings.eyeDwell) { settings.eyeDwell = it })
+        root.addView(slider("Bekleme süresi (0.6 - 2 sn)", ((settings.eyeDwellMs - 600) / 14).coerceIn(0, 100)) {
+            settings.eyeDwellMs = 600 + it * 14
+        })
+        root.addView(switch("Düğme arama, hep 4'lü ızgara kullan", settings.eyeGridOnly) { settings.eyeGridOnly = it })
+        root.addView(switch("Serbest imleçte mıknatıs: tıklamayı en yakın simgeye yapıştır", settings.eyeSnap) { settings.eyeSnap = it })
         root.addView(switch("Kenara bakınca kaydır", settings.eyeEdgeScroll) { settings.eyeEdgeScroll = it })
         root.addView(slider("Göz imleci sabitliği", ((settings.eyeDeadzone - 0.004f) / 0.03f * 100).toInt()) {
             settings.eyeDeadzone = 0.004f + it / 100f * 0.03f

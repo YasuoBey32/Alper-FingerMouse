@@ -16,6 +16,15 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
     var toastUntil = 0L
     var snap: android.graphics.Rect? = null
     private val snapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.argb(230, 0, 229, 160) }
+    /** Dugmeye yapis: izgara bolgesi (null = izgara yok), seviye, bekleme ilerlemesi, imlec soluk mu. */
+    var snapGrid: android.graphics.Rect? = null
+    var snapLevel = 1
+    var snapProgress = 0f
+    var snapFaint = false
+    private val gridLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.argb(150, 255, 255, 255) }
+    private val gridFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(60, 0, 229, 160) }
+    private val gridShade = Paint().apply { color = Color.argb(70, 0, 0, 0) }
+    private val snapBar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0, 229, 160) }
 
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * dp }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -94,13 +103,39 @@ class CursorOverlay(ctx: Context, private val settings: Settings) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         if (state.mode == "calib" || state.mode == "calibmsg") { drawCalibration(c, w, h); return }
+        val loc = IntArray(2); getLocationOnScreen(loc)
+        snapGrid?.let { g ->
+            // Izgara: bolge disi hafif karartilir, bolge 4'e bolunur, secili ceyrek dolu
+            val l = g.left - loc[0].toFloat(); val t = g.top - loc[1].toFloat(); val r = g.right - loc[0].toFloat(); val b = g.bottom - loc[1].toFloat()
+            if (snapLevel > 1) {
+                c.drawRect(0f, 0f, w, t, gridShade); c.drawRect(0f, b, w, h, gridShade)
+                c.drawRect(0f, t, l, b, gridShade); c.drawRect(r, t, w, b, gridShade)
+            }
+            gridLine.strokeWidth = 1.5f * dp
+            c.drawRect(l, t, r, b, gridLine)
+            c.drawLine((l + r) / 2, t, (l + r) / 2, b, gridLine); c.drawLine(l, (t + b) / 2, r, (t + b) / 2, gridLine)
+            snap?.let { q -> c.drawRect(q.left - loc[0].toFloat(), q.top - loc[1].toFloat(), q.right - loc[0].toFloat(), q.bottom - loc[1].toFloat(), gridFill) }
+            c.drawText("Izgara $snapLevel/${SnapSelector.LEVELS}", (l + r) / 2, t + 22 * dp, big)
+        }
         snap?.let { r ->
             // Overlay ekranin tamamini kaplar (LAYOUT_NO_LIMITS); ekran koordinatlari ile ayni
-            val loc = IntArray(2); getLocationOnScreen(loc)
-            snapPaint.strokeWidth = 2.5f * dp
-            c.drawRoundRect(r.left - loc[0] - 4 * dp, r.top - loc[1] - 4 * dp, r.right - loc[0] + 4 * dp, r.bottom - loc[1] + 4 * dp, 14 * dp, 14 * dp, snapPaint)
+            val winking = state.mode == "pinch"
+            snapPaint.strokeWidth = (if (snapFaint) 3.5f else 2.5f) * dp
+            snapPaint.color = if (winking) Color.rgb(255, 196, 0) else Color.argb(230, 0, 229, 160)
+            val pad = if (snapGrid != null) 0f else 4 * dp
+            val l = r.left - loc[0] - pad; val t = r.top - loc[1] - pad; val rr = r.right - loc[0] + pad; val b = r.bottom - loc[1] + pad
+            c.drawRoundRect(l, t, rr, b, 14 * dp, 14 * dp, snapPaint)
+            // Bekleme ilerlemesi: cercevenin altinda dolan cubuk
+            if (snapProgress > 0f) c.drawRoundRect(l, b + 3 * dp, l + (rr - l) * snapProgress.coerceIn(0f, 1f), b + 7 * dp, 2 * dp, 2 * dp, snapBar)
         }
-        if (state.hand || state.paused) {
+        if (snapFaint && state.hand && !state.paused && state.mode != "drag") {
+            // Dugmeye yapis: imlec sadece soluk bir nokta (bakis birkac cm sapar, asil secim cerceve)
+            val x = state.x * w; val y = state.y * h
+            fill.color = Color.argb(70, 255, 255, 255)
+            c.drawCircle(x, y, 5 * dp, fill)
+            val l = label()
+            if (l.isNotEmpty() && (state.mode == "scroll" || state.mode == "hold" || state.text.isNotEmpty())) c.drawText(l, x, y - 18 * dp, big)
+        } else if (state.hand || state.paused) {
             val x = state.x * w; val y = state.y * h
             val col = color()
             val r = (if (state.mode == "calib") 22 else if (state.mode == "pinch" || state.mode == "drag") 10 else 14) * dp

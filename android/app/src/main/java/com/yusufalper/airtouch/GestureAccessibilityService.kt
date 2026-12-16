@@ -33,11 +33,15 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
         if (AirBus.running) showOverlay()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Dugmeye yapis: pencere icerigi degisti, hedef listesi yenilenecek (kisilmis, arka planda)
+        if (event != null) snapDirty = true
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
         hideOverlay()
+        snapThread?.quitSafely(); snapThread = null; snapHandler = null
         if (AirBus.sink === this) AirBus.sink = null
         instance = null
         AirBus.statusListener?.invoke()
@@ -83,7 +87,9 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
     override fun onState(s: EngineState, hand: Hand?) {
         val o = overlay ?: return
         o.state = s; o.hand = hand
-        // Goz modu miknatisi: bakilan yerin yakinindaki tiklanabilir hedefi vurgula (saniyede ~6 kez)
+        if (snapActive()) { snapFrame(o, s); o.invalidate(); return }
+        o.snapGrid = null; o.snapFaint = false; o.snapProgress = 0f
+        // Serbest imlec miknatisi: bakilan yerin yakinindaki tiklanabilir hedefi vurgula (saniyede ~6 kez)
         if (settings.eyeMode && settings.eyeSnap && (s.mode == "move" || s.mode == "pinch")) {
             val now = System.currentTimeMillis()
             if (now - snapAt > 160) { snapAt = now; val (px, py) = px(s.x, s.y); o.snap = findTarget(px, py) }
@@ -92,6 +98,124 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
     }
 
     private var snapAt = 0L
+
+    // ---------------------------------------------------------------- dugmeye yapis (1.16)
+    private var selector: SnapSelector? = null
+    @Volatile private var snapDirty = true
+    private var snapCollectAt = 0L
+    private var snapBusy = false
+    private var snapNodes: Map<SnapBox, AccessibilityNodeInfo> = emptyMap()
+    private var snapThread: android.os.HandlerThread? = null
+    private var snapHandler: android.os.Handler? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun snapActive() = settings.eyeMode && settings.eyeSnapTarget
+
+    private fun selector(): SnapSelector {
+        val sc = screen()
+        val sel = selector ?: SnapSelector(sc.x.toFloat(), sc.y.toFloat(), resources.displayMetrics.density).also { selector = it }
+        sel.resize(sc.x.toFloat(), sc.y.toFloat())
+        sel.dwellMs = if (settings.eyeDwell) settings.eyeDwellMs.toLong() else 0L
+        sel.gridOnly = settings.eyeGridOnly
+        return sel
+    }
+
+    /** Her kare: bakis noktasini seciciye ver, vurguyu ciz, bekleme dolduysa tikla. */
+    private fun snapFrame(o: CursorOverlay, s: EngineState) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val sel = selector()
+        o.snapFaint = true
+        if (s.mode == "calib" || s.mode == "calibmsg") { o.snap = null; o.snapGrid = null; return }
+        refreshTargets(now)
+        val out = when {
+            s.paused -> SnapOut.None
+            !s.hand -> sel.faceLost(now)
+            else -> {
+                val (gx, gy) = px(s.x, s.y)
+                val frozen = s.mode != "move"   // kirpma, surukleme, kaydirma suruyor
+                sel.update(gx, gy, now, frozen)
+            }
+        }
+        snapDo(out)
+        val hl = sel.highlight()
+        o.snap = hl?.let { Rect(it.l.toInt(), it.t.toInt(), it.r.toInt(), it.b.toInt()) }
+        o.snapGrid = if (sel.mode == "grid") sel.region.let { Rect(it.l.toInt(), it.t.toInt(), it.r.toInt(), it.b.toInt()) } else null
+        o.snapLevel = sel.level
+        o.snapProgress = sel.progress
+    }
+
+    private fun snapDo(out: SnapOut) {
+        when (out) {
+            is SnapOut.Click -> clickBox(out.box)
+            is SnapOut.Tap -> tapPx(out.x, out.y)
+            SnapOut.Zoom -> buzz(15)
+            SnapOut.Reset -> buzz(30)
+            else -> {}
+        }
+    }
+
+    /** Hedefe tikla: once erisilebilirlik ACTION_CLICK, olmazsa kutunun merkezine dokunma. */
+    private fun clickBox(b: SnapBox) {
+        val n = snapNodes[b]
+        val ok = n != null && runCatching { n.refresh() && (n.isClickable || n.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) && n.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+        if (ok) buzz(12) else tapPx(b.cx, b.cy)
+        snapDirty = true
+    }
+
+    /** Hedef listesini yenile: icerik degistiyse en fazla 300 ms'de bir, degismediyse 1.5 sn'de bir. */
+    private fun refreshTargets(now: Long) {
+        if (snapBusy) return
+        val due = now - snapCollectAt >= (if (snapDirty) 300L else 1500L)
+        if (!due) return
+        snapBusy = true; snapDirty = false; snapCollectAt = now
+        val h = snapHandler ?: run {
+            val th = android.os.HandlerThread("snap").also { it.start(); snapThread = it }
+            android.os.Handler(th.looper).also { snapHandler = it }
+        }
+        val sc = screen()
+        h.post {
+            val found = runCatching { collectTargets(sc) }.getOrDefault(emptyList())
+            mainHandler.post {
+                snapBusy = false
+                snapNodes = found.toMap()
+                selector?.setTargets(found.map { it.first })
+            }
+        }
+    }
+
+    /** Gorunen tiklanabilir / odaklanabilir ogeler ve ekran kutulari (tum etkilesimli pencereler, ustteki pencere alttakini orter). */
+    private fun collectTargets(sc: Point): List<Pair<SnapBox, AccessibilityNodeInfo>> {
+        val roots = ArrayList<Pair<AccessibilityNodeInfo, Rect?>>()
+        val ws = runCatching { windows }.getOrNull().orEmpty()
+            .filter { it.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+            .sortedByDescending { it.layer }
+        for (w in ws) { val r = runCatching { w.root }.getOrNull() ?: continue; val b = Rect(); w.getBoundsInScreen(b); roots += r to b }
+        if (roots.isEmpty()) runCatching { rootInActiveWindow }.getOrNull()?.let { roots += it to null }
+        val res = ArrayList<Pair<SnapBox, AccessibilityNodeInfo>>()
+        val covered = ArrayList<Rect>()
+        val maxArea = sc.x.toLong() * sc.y / 4
+        var n = 0
+        for ((root, wb) in roots) {
+            val stack = ArrayDeque<AccessibilityNodeInfo>(); stack.addLast(root)
+            while (stack.isNotEmpty() && n < 1200) {
+                val node = stack.removeLast(); n++
+                if (!node.isVisibleToUser) continue
+                val can = node.isClickable || node.isLongClickable || node.isCheckable || node.isEditable ||
+                    (node.isFocusable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+                if (can) {
+                    val r = Rect(); node.getBoundsInScreen(r)
+                    if (r.intersect(0, 0, sc.x, sc.y)) {
+                        val area = r.width().toLong() * r.height()
+                        if (area in 1 until maxArea && covered.none { it.contains(r.centerX(), r.centerY()) })
+                            res += SnapBox(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat()) to node
+                    }
+                }
+                for (i in 0 until node.childCount) node.getChild(i)?.let { stack.addLast(it) }
+            }
+            if (wb != null) covered += wb
+        }
+        return res
+    }
 
     /** (px,py) noktasini iceren en kucuk tiklanabilir oge, yoksa 56dp icindeki en yakin oge. */
     private fun findTarget(px: Float, py: Float): Rect? {
@@ -124,7 +248,7 @@ class GestureAccessibilityService : AccessibilityService(), AirBus.Sink {
 
     override fun onActions(a: List<Act>) {
         for (act in a) when (act) {
-            is Act.Tap -> {
+            is Act.Tap -> if (snapActive()) snapDo(selector().wink(android.os.SystemClock.uptimeMillis())) else {
                 val (px, py) = px(act.x, act.y)
                 val r = if (settings.eyeMode && settings.eyeSnap) findTarget(px, py) else null
                 val sc = screen()

@@ -65,6 +65,26 @@ class Settings(ctx: Context) : EyeSettings, HandSettings {
         get() = p.getBoolean("eyeSnap", true)
         set(v) = p.edit().putBoolean("eyeSnap", v).apply()
 
+    /** 1.16: goz modunda serbest imlec yerine bakilan yere en yakin dugmeye yapis (izgara yedekli). Kapaliysa eski serbest imlec. */
+    var eyeSnapTarget: Boolean
+        get() = p.getBoolean("eyeSnapTarget", true)
+        set(v) = p.edit().putBoolean("eyeSnapTarget", v).apply()
+
+    /** Dugmeye yapis: ayni hedefe bakip beklemek = tikla. */
+    var eyeDwell: Boolean
+        get() = p.getBoolean("eyeDwell", false)
+        set(v) = p.edit().putBoolean("eyeDwell", v).apply()
+
+    /** Bekleme suresi (ms). */
+    var eyeDwellMs: Int
+        get() = p.getInt("eyeDwellMs", 1000)
+        set(v) = p.edit().putInt("eyeDwellMs", v).apply()
+
+    /** Dugme aramadan hep 2x2 izgara ile sec. */
+    var eyeGridOnly: Boolean
+        get() = p.getBoolean("eyeGridOnly", false)
+        set(v) = p.edit().putBoolean("eyeGridOnly", v).apply()
+
     /** Imlec kaynagi: "head" (bas donusu, varsayilan, en saglam) ya da "gaze" (goz bakisi, kalibrasyonlu). 1.12: varsayilan head. */
     override var eyeCursor: String
         get() = p.getString("eyeCursor4", "gaze") ?: "gaze"
